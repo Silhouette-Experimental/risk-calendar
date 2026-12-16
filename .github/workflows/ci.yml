@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  AENEAS_RELEASE: nightly-2026.12.13-b89ab1e
+
+jobs:
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt && rustup default 1.100.1
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo run --locked --example event_risk
+
+  proof:
+    name: Lean proofs of the Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Aeneas and its Rust nightly
+        run: |
+          AENEAS_DIR="$RUNNER_TEMP/aeneas"
+          echo "AENEAS_DIR=$AENEAS_DIR" >> "$GITHUB_ENV"
+          mkdir -p "$AENEAS_DIR"
+          curl -sSfL "https://github.com/AeneasVerif/aeneas/releases/download/$AENEAS_RELEASE/aeneas-linux-x86_64.tar.gz" | tar -xz -C "$AENEAS_DIR"
+          channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$AENEAS_DIR/rust-toolchain")
+          rustup toolchain install "$channel" --profile minimal -c rustc-dev -c llvm-tools -c rust-src
+      - name: Lean
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Translate the Rust to Lean
+        run: core/scripts/extract.sh
+      - name: Check the calendar proofs
+        working-directory: core/proof
+        run: lake exe cache get && lake build --wfail
+      - name: Check the calendar model
+        working-directory: core/model/lean
+        run: lake build --wfail
