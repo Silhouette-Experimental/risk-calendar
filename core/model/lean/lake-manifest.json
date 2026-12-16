@@ -5,7 +5,7 @@
    "type": "git",
    "subDir": "model/lean",
    "scope": "",
-   "rev": "81f0eabae72deae930aad3654fb33d9bde3523cd",
+   "rev": "a44a86da743f879d07b65de31c1c36d237306060",
    "name": "risk",
    "manifestFile": "lake-manifest.json",
    "inputRev": "andreas/verified-calendar",
