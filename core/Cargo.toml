@@ -6,7 +6,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-maker-risk = { git = "https://github.com/Silhouette-Experimental/risk-kernel.git", branch = "andreas/verified-calendar" }
+maker-risk = { git = "https://github.com/Silhouette-Experimental/risk-kernel.git", branch = "andreas/verified-book" }
 
 [[example]]
 name = "event_risk"

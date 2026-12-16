@@ -1,7 +1,7 @@
 import Lake
 open Lake DSL
 
-require risk from git "https://github.com/Silhouette-Experimental/risk-kernel.git" @ "andreas/verified-calendar" / "model/lean"
+require risk from git "https://github.com/Silhouette-Experimental/risk-kernel.git" @ "andreas/verified-book" / "model/lean"
 
 package «risk-calendar»
 

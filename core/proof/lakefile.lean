@@ -2,7 +2,7 @@ import Lake
 open Lake DSL
 
 require aeneas from git "https://github.com/AeneasVerif/aeneas" @ "b89ab1eb38812ae8d668fae9974bbb92ca3eb37f" / "backends/lean"
-require riskproof from git "https://github.com/Silhouette-Experimental/risk-kernel.git" @ "andreas/verified-calendar" / "proof"
+require riskproof from git "https://github.com/Silhouette-Experimental/risk-kernel.git" @ "andreas/verified-book" / "proof"
 
 package riskcalendarproof
 

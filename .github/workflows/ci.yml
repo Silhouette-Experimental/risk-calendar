@@ -10,6 +10,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_NET_GIT_FETCH_WITH_CLI: true
   AENEAS_RELEASE: nightly-2026.12.13-b89ab1e
 
 jobs:
@@ -19,13 +20,13 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Configure git for internal dependencies
-        run: git config --global url."https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/".insteadOf "https://github.com/"
+      - name: Configure git for private kernel dependency
+        run: git config --global url."https://x-access-token:${{ secrets.RISK_KERNEL_TOKEN }}@github.com/".insteadOf "https://github.com/"
       - run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt && rustup default 1.100.1
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
-      - run: cargo run --locked --example event_risk
+      - run: cargo run -p risk-calendar-service --locked --example event_risk
 
   proof:
     name: Lean proofs of the Rust
@@ -33,8 +34,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Configure git for internal dependencies
-        run: git config --global url."https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/".insteadOf "https://github.com/"
+      - name: Configure git for private kernel dependency
+        run: git config --global url."https://x-access-token:${{ secrets.RISK_KERNEL_TOKEN }}@github.com/".insteadOf "https://github.com/"
       - name: Aeneas and its Rust nightly
         run: |
           AENEAS_DIR="$RUNNER_TEMP/aeneas"
@@ -48,9 +49,14 @@ jobs:
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Translate the Rust to Lean
-        run: core/scripts/extract.sh
-      - name: Check the calendar proofs
+        run: |
+          core/scripts/extract.sh
+          service/scripts/extract.sh
+      - name: Check the core proofs
         working-directory: core/proof
+        run: lake exe cache get && lake build --wfail
+      - name: Check the service proofs
+        working-directory: service/proof
         run: lake exe cache get && lake build --wfail
       - name: Check the calendar model
         working-directory: core/model/lean
