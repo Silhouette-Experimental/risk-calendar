@@ -5,7 +5,7 @@
    "type": "git",
    "subDir": "proof",
    "scope": "",
-   "rev": "76b9f44eeee0843ef2bb228b4712d833f152e220",
+   "rev": "32e8014dffa1096035722720112c4f7a7c8525c0",
    "name": "riskproof",
    "manifestFile": "lake-manifest.json",
    "inputRev": "andreas/verified-calendar",
