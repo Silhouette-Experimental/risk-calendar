@@ -1,2 +1,6 @@
 /target
+/target-local
 *.llbc
+/core/model/lean/.lake/
+/core/proof/.lake/
+.DS_Store

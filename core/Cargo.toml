@@ -1,9 +1,9 @@
 [package]
 name = "risk-calendar-core"
-version = "0.0.0"
-edition = "2024"
-rust-version = "1.100"
-publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
 
 [dependencies]
 maker-risk = { git = "https://github.com/Silhouette-Experimental/risk-kernel.git", branch = "andreas/verified-calendar" }
