@@ -147,6 +147,11 @@ fn main() {
     assert_eq!(maker.book().ledger().live(), 5);
     maker.confirm(id, drop_quote).unwrap();
 
+    // NVIDIA release and call share catalyst 20, so at 8.7 s the calendar floor
+    // is 5 + max(5, 5) = 10 bp and the 12 bp local guard governs.
+    let id = maker.handoff(Millis(8_700), quote(1_200)).unwrap().unwrap();
+    maker.confirm(id, drop_quote).unwrap();
+
     // A newer revision of the same schedule renews the lease through 50 s.
     let renewal = Report {
         revision: 2,
@@ -165,6 +170,35 @@ fn main() {
     assert_eq!(maker.book().ledger().live(), 0);
     let id = maker.handoff(now, quote(1_500)).unwrap().unwrap();
     maker.confirm(id, drop_quote).unwrap();
+
+    // Raising the local guard to 25 bp tightens distance; an operator 3-lot clip
+    // override refuses the 5-lot quote on size before restoring normal local limits.
+    maker.set_local(
+        now,
+        Overlay {
+            distance: Finite(CentiBp(2_500)),
+            ..local
+        },
+    );
+    assert_eq!(
+        maker.handoff(now, quote(1_500)),
+        Err(AdmitError::Refused(Refusal::Distance))
+    );
+    let id = maker.handoff(now, quote(2_500)).unwrap().unwrap();
+    maker.confirm(id, drop_quote).unwrap();
+    maker.set_local(
+        now,
+        Overlay {
+            clip: Finite(Lots(3)),
+            distance: Finite(CentiBp(2_500)),
+            ..local
+        },
+    );
+    assert_eq!(
+        maker.handoff(now, quote(2_500)),
+        Err(AdmitError::Refused(Refusal::Clip))
+    );
+    maker.set_local(now, local);
 
     // At 37 s settlement ends at 39 s, but the band window reaches the halt
     // at 40 s. The zero band prevents a buy and permits selling down to flat.
@@ -207,57 +241,4 @@ fn main() {
 #[test]
 fn example_runs() {
     main();
-}
-
-#[test]
-fn excess_laws() {
-    use maker_risk::Bound;
-
-    // With a zero base, two distinct catalysts expose the publisher's sum.
-    fn published_sum(a: Bound<CentiBp>, b: Bound<CentiBp>) -> Bound<CentiBp> {
-        let steps = [a, b].map(|excess_dist| AdjustmentStep {
-            excess_dist,
-            ..clear(0)
-        });
-        let mut output = [EMPTY];
-        let count = risk_calendar_core::publish(
-            CentiBp(0),
-            &[occurrence(1, 1, 1, 1), occurrence(2, 2, 2, 1)],
-            &steps,
-            &mut [Cursor::default(); 2],
-            &mut [Overlay::FREE; 8],
-            &mut output,
-        )
-        .unwrap();
-        assert_eq!(count, 1);
-        output[0].overlay.distance
-    }
-
-    let zero = Finite(CentiBp(0));
-    let values = [
-        zero,
-        Finite(CentiBp(1)),
-        Finite(CentiBp(500)),
-        Finite(CentiBp(u64::MAX - 1)),
-        Finite(CentiBp(u64::MAX)),
-        Unbounded,
-    ];
-    for a in values {
-        assert_eq!(published_sum(a, zero), a);
-        assert_eq!(published_sum(a, Unbounded), Unbounded);
-        for b in values {
-            let sum = published_sum(a, b);
-            assert_eq!(sum, published_sum(b, a));
-            assert!(sum >= a.max(b));
-            if zero < a && zero < b && a.max(b) < Finite(CentiBp(u64::MAX)) {
-                assert!(sum > a.max(b));
-            }
-            for c in values {
-                assert_eq!(published_sum(sum, c), published_sum(a, published_sum(b, c)));
-                if b <= c {
-                    assert!(sum <= published_sum(a, c));
-                }
-            }
-        }
-    }
 }

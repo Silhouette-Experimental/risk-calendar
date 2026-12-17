@@ -8,11 +8,6 @@ publish.workspace = true
 [dependencies]
 maker-risk = { git = "https://github.com/Silhouette-Experimental/risk-kernel.git", branch = "andreas/verified-book" }
 
-[[example]]
-name = "event_risk"
-path = "examples/event_risk/main.rs"
-test = true
-
 [lints.rust]
 unsafe_code = "forbid"
 
