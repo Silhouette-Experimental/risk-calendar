@@ -8,16 +8,8 @@ version = "0.0.0"
 source = "git+https://github.com/Silhouette-Experimental/risk-kernel.git?branch=andreas%2Fverified-book#7c340b368177d1440cfe498df67fff12e983b9f7"
 
 [[package]]
-name = "risk-calendar-core"
+name = "risk-calendar"
 version = "0.0.0"
 dependencies = [
  "maker-risk",
-]
-
-[[package]]
-name = "risk-calendar-service"
-version = "0.0.0"
-dependencies = [
- "maker-risk",
- "risk-calendar-core",
 ]

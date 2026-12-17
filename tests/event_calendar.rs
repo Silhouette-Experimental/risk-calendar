@@ -5,7 +5,7 @@ use maker_risk::{
     Action, CentiBp, Ledger, Lots, MakerSide, Millis, Overlay, Refusal, Segment, Source,
     Trajectory, Windows, commitment_of, fits,
 };
-use risk_calendar_core::{
+use risk_calendar::{
     self, AdjustmentStep, CatalystId, Cursor, KindId, Occurrence, OccurrenceId, PublishError,
 };
 use std::num::NonZeroUsize;
@@ -108,7 +108,7 @@ fn publish_flat(
     steps: &[AdjustmentStep],
 ) -> Result<Vec<Segment>, PublishError> {
     let mut output = vec![SENTINEL; steps.len().max(1)];
-    let count = risk_calendar_core::publish(
+    let count = risk_calendar::publish(
         base,
         records,
         steps,
@@ -598,7 +598,7 @@ fn capacity_errors_leave_output_unchanged_and_scratch_reusable() {
         (4, 12, 5, OutputCapacity),
         (4, 12, 0, OutputCapacity),
     ] {
-        let result = risk_calendar_core::publish(
+        let result = risk_calendar::publish(
             BASE,
             &records,
             &steps,
@@ -611,11 +611,11 @@ fn capacity_errors_leave_output_unchanged_and_scratch_reusable() {
     }
 
     let result =
-        risk_calendar_core::publish(BASE, &records, &steps, &mut cursors, &mut tree, &mut output);
+        risk_calendar::publish(BASE, &records, &steps, &mut cursors, &mut tree, &mut output);
     assert_eq!(result, Ok(WORKED.len()));
     assert_eq!(output, WORKED);
     assert_eq!(
-        risk_calendar_core::publish(BASE, &[], &[], &mut [], &mut [], &mut []),
+        risk_calendar::publish(BASE, &[], &[], &mut [], &mut [], &mut []),
         Err(OutputCapacity)
     );
 }

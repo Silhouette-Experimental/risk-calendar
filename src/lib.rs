@@ -8,6 +8,9 @@ use maker_risk::{Bound, CentiBp, Lots, Millis, Overlay, Segment};
 
 mod heap;
 
+#[cfg(feature = "handoff")]
+pub mod handoff;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KindId(pub u64);
 

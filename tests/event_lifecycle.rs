@@ -5,10 +5,8 @@ use maker_risk::{
     Action, Bound, CentiBp, Kind, Ledger, Lots, Millis, Mismatch, Overlay, Pending, Refusal,
     Segment, Step, Windows,
 };
-use risk_calendar_core::{
-    self, AdjustmentStep, CatalystId, Cursor, KindId, Occurrence, OccurrenceId,
-};
-use risk_calendar_service::handoff::{Decision, Maker, Mode, Report};
+use risk_calendar::handoff::{Decision, Maker, Mode, Report};
+use risk_calendar::{self, AdjustmentStep, CatalystId, Cursor, KindId, Occurrence, OccurrenceId};
 use std::num::NonZeroUsize;
 
 fn worked(opec_clip: Bound<Lots>) -> [Segment; 6] {
@@ -47,7 +45,7 @@ fn worked(opec_clip: Bound<Lots>) -> [Segment; 6] {
         from: Millis(0),
         overlay: Overlay::FREE,
     }; 6];
-    let count = risk_calendar_core::publish(
+    let count = risk_calendar::publish(
         CentiBp(500),
         &events,
         &steps,

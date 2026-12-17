@@ -24,9 +24,10 @@ jobs:
         run: git config --global url."https://x-access-token:${{ secrets.RISK_KERNEL_TOKEN }}@github.com/".insteadOf "https://github.com/"
       - run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt && rustup default 1.100.1
       - run: cargo fmt --check
-      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo clippy --locked --all-targets --all-features -- -D warnings
       - run: cargo test --locked
-      - run: cargo run -p risk-calendar-service --locked --example event_risk
+      - run: cargo test --locked --all-targets --all-features
+      - run: cargo run --locked --features handoff --example event_risk
 
   proof:
     name: Lean proofs of the Rust
@@ -48,16 +49,11 @@ jobs:
         run: |
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
-      - name: Translate the Rust to Lean
-        run: |
-          core/scripts/extract.sh
-          service/scripts/extract.sh
-      - name: Check the core proofs
-        working-directory: core/proof
-        run: lake exe cache get && lake build --wfail
-      - name: Check the service proofs
-        working-directory: service/proof
-        run: lake exe cache get && lake build --wfail
       - name: Check the calendar model
-        working-directory: core/model/lean
+        working-directory: model/lean
         run: lake build --wfail
+      - name: Translate the Rust to Lean
+        run: scripts/extract.sh
+      - name: Check the proofs
+        working-directory: proof
+        run: lake exe cache get && lake build --wfail

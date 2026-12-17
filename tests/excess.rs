@@ -3,7 +3,7 @@
 use std::num::NonZeroUsize;
 
 use maker_risk::{Bound, CentiBp, Millis, Overlay, Segment};
-use risk_calendar_core::{
+use risk_calendar::{
     AdjustmentStep, CatalystId, Cursor, KindId, Occurrence, OccurrenceId, add_excess, publish,
 };
 

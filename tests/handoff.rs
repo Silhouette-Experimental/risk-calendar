@@ -5,7 +5,7 @@ use maker_risk::{
     Action, CentiBp, Kind, Lots, MakerSide, Millis, Mismatch, Overlay, Refusal, Segment, Stamp,
     Step, Windows,
 };
-use risk_calendar_service::handoff::{Decision, Maker, Mode, Report};
+use risk_calendar::handoff::{Decision, Maker, Mode, Report};
 
 const OPEN: [Segment; 1] = [Segment {
     from: Millis(0),

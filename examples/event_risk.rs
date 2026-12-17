@@ -5,10 +5,8 @@ use maker_risk::Bound::{Finite, Unbounded};
 use maker_risk::MakerSide::{Buy, Sell};
 use maker_risk::book::{AdmitError, Book};
 use maker_risk::{Action, CentiBp, Kind, Lots, Millis, Overlay, Refusal, Segment, Step, Windows};
-use risk_calendar_core::{
-    self, AdjustmentStep, CatalystId, Cursor, KindId, Occurrence, OccurrenceId,
-};
-use risk_calendar_service::handoff::{Decision, Maker, Report};
+use risk_calendar::handoff::{Decision, Maker, Report};
+use risk_calendar::{self, AdjustmentStep, CatalystId, Cursor, KindId, Occurrence, OccurrenceId};
 use std::num::NonZeroUsize;
 
 const BASE: CentiBp = CentiBp(500);
@@ -102,7 +100,7 @@ fn quote(distance: u64) -> Action {
 
 fn main() {
     let mut segments = [EMPTY; STEPS.len()];
-    let count = risk_calendar_core::publish(
+    let count = risk_calendar::publish(
         BASE,
         OCCURRENCES,
         STEPS,

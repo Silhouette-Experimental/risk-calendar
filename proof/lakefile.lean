@@ -26,4 +26,22 @@ lean_lib CalendarSweep
 lean_lib Calendar
 
 @[default_target]
+lean_lib Report
+
+@[default_target]
+lean_lib Compatibility
+
+@[default_target]
+lean_lib Handoff
+
+@[default_target]
+lean_lib Install
+
+@[default_target]
+lean_lib Lifecycle
+
+@[default_target]
+lean_lib EndToEnd
+
+@[default_target]
 lean_lib Axioms
