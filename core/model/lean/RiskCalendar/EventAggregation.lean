@@ -4,7 +4,7 @@ open Risk
 
 namespace RiskCalendar.Events
 
-/-! Section 2.6 of `docs/risk-overlay-algebra.typ`. The generic lemmas below operate on
+/-! Definitions E1–E3 of `docs/event-risk-trajectories.typ`. The generic lemmas below operate on
 trajectories whose distance field is an increase above base. `Input` validates occurrence
 records and constructs the groups and published schedule used by E1–E3. -/
 
@@ -102,6 +102,11 @@ def calendar (limit base : Nat) (groups : Groups) : Traj := fun t =>
 
 def solo (limit base : Nat) (e : Traj) : Traj := fun t =>
   stack limit { free with dist := .fin base } (e t)
+
+theorem calendar_singleton (limit base : Nat) (e : Traj) :
+    calendar limit base [[e]] = solo limit base e := by
+  funext t
+  simp [calendar, solo, Traj.joinAll, joinAll, join_comm (e t) free, free_join]
 
 theorem stack_closed (limit : Nat) (a b : Overlay) :
     representable limit (stack limit a b).dist := by
@@ -404,6 +409,28 @@ private theorem read_changes (t : Nat) (a : Overlay) (xs : Schedule)
       · next hn =>
         exact read_future _ (fun v hv => Nat.lt_trans (Nat.lt_of_not_ge hn) (hp v hv))
     · simp only [changes, ite_eq_right he, readFrom, ih _ hr]
+
+/-- No two consecutive schedule entries carry the same overlay. -/
+def Irredundant : Schedule → Prop
+  | [] | [_] => True
+  | a :: b :: xs => a.2 ≠ b.2 ∧ Irredundant (b :: xs)
+
+private theorem changes_irredundant (p : Nat × Overlay) (xs : Schedule) :
+    Irredundant (p :: changes p.2 xs) := by
+  induction xs generalizing p with
+  | nil => trivial
+  | cons q qs ih =>
+    by_cases he : q.2 = p.2
+    · rw [changes, ite_eq_left he]
+      simpa [Irredundant, he] using ih (p.1, q.2)
+    · rw [changes, ite_eq_right he]
+      exact ⟨Ne.symm he, ih q⟩
+
+/-- Compressed schedules never contain two consecutive equal overlays. -/
+theorem compress_irredundant (xs : Schedule) : Irredundant (compress xs) := by
+  cases xs with
+  | nil => trivial
+  | cons p ps => exact changes_irredundant p ps
 
 /-- Compression preserves every instant, including the unbounded final interval. -/
 theorem eval_compress {xs : Schedule} (hs : (starts xs).Pairwise (· < ·)) :
@@ -817,6 +844,9 @@ theorem publish_correct : eval p.publish = p.aggregate := by
   rw [eval_samples p.cuts_grid]
   exact slicing p.aggregate id p.cuts p.coverage t
 
+theorem publish_irredundant : Irredundant p.publish :=
+  compress_irredundant _
+
 theorem publish_empty (h : p.events = []) :
     p.publish = [(0, { free with dist := .fin base })] := by
   cases p with
@@ -859,6 +889,13 @@ theorem publish_perm {q : Input ι κ γ U base} (h : p.events.Perm q.events) :
       (q.aggregate_mono (q := p) (fun _ => h.mem_iff.mpr) t)
   unfold publish
   rw [hc, ha]
+
+theorem publish_replay [DecidableEq ι] [DecidableEq κ] {q : Input ι κ γ U base}
+    {es fs : List (Event ι κ γ)} {e : Event ι κ γ} (he : e ∈ es) (hperm : fs.Perm (e :: es))
+    (hp : validate U base es = some p) (hq : validate U base fs = some q) :
+    p.publish = q.publish := by
+  have hr : validate U base (e :: es) = some p := (validate_replay he).trans hp
+  exact p.publish_perm (validate_perm hperm.symm hr hq)
 
 theorem publish_insert [DecidableEq ι] [DecidableEq κ] {q : Input ι κ γ U base}
     {es : List (Event ι κ γ)} {e : Event ι κ γ} (hp : validate U base es = some p)

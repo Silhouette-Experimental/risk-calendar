@@ -62,42 +62,20 @@ pub enum PublishError {
     OutputCapacity,
 }
 
-/// A generic binary combination on bounds.
-///
-/// The calendar uses this for excess-distance composition, but the trait is
-/// intentionally not named after addition: other sensible compositions (RSS,
-/// multiplication of multipliers, etc.) can implement the same interface for
-/// their own scalar types.
-///
-/// Implementations should satisfy the usual semigroup laws on finite values:
-/// - associativity: `(a ⊗ b) ⊗ c == a ⊗ (b ⊗ c)`
-/// - commutativity: `a ⊗ b == b ⊗ a`
-/// - monotonicity: `a ≤ b` implies `a ⊗ c ≤ b ⊗ c`
-/// - dominance: `a ⊗ b` is an upper bound of `{a, b}`
-///
-/// `Unbounded` is treated as an absorbing top element: `top ⊗ a == top`.
-///
-/// This is not the same as [`Overlay::join`]: `join` merges whole overlays by
-/// taking the strictest per-field bound, while `BoundCombine` lifts a single
-/// scalar operation (addition, RSS, etc.) to bounds.
-pub trait BoundCombine {
-    fn combine(self, other: Self) -> Self;
-}
-
-impl BoundCombine for Bound<CentiBp> {
-    /// Saturating addition of finite centi-basis-point distances.
-    fn combine(self, other: Self) -> Self {
-        match (self, other) {
-            (Bound::Finite(x), Bound::Finite(y)) => {
-                let sum = if x.0 <= u64::MAX - y.0 {
-                    x.0 + y.0
-                } else {
-                    u64::MAX
-                };
-                Bound::Finite(CentiBp(sum))
-            }
-            (Bound::Unbounded, _) | (_, Bound::Unbounded) => Bound::Unbounded,
+/// Saturating addition on the calendar adjustment domain `D_U = {0..=u64::MAX} ∪ {∞}`.
+/// Zero (`Finite(CentiBp(0))`) is the identity and `Unbounded` is absorbing.
+#[must_use]
+pub fn add_excess(a: Bound<CentiBp>, b: Bound<CentiBp>) -> Bound<CentiBp> {
+    match (a, b) {
+        (Bound::Finite(x), Bound::Finite(y)) => {
+            let sum = if x.0 <= u64::MAX - y.0 {
+                x.0 + y.0
+            } else {
+                u64::MAX
+            };
+            Bound::Finite(CentiBp(sum))
         }
+        (Bound::Unbounded, _) | (_, Bound::Unbounded) => Bound::Unbounded,
     }
 }
 
@@ -228,10 +206,6 @@ fn assign_leaves(heap: &mut [Cursor], n: usize) {
     }
 }
 
-fn add_excess(a: Bound<CentiBp>, b: Bound<CentiBp>) -> Bound<CentiBp> {
-    a.combine(b)
-}
-
 // Recompute both children on the path to the root. Subtracting an old
 // contribution cannot recover a sum that saturated or became infinite.
 fn update_tree(tree: &mut [Overlay], offset: usize, mut node: usize, value: Overlay) -> Overlay {
@@ -304,7 +278,7 @@ fn publish_pass(
     loop {
         pending = apply_at(steps, heap, tree, pending, now);
         let mut overlay = if n == 0 { Overlay::FREE } else { tree[1] };
-        overlay.distance = Bound::Finite(base_floor).combine(overlay.distance);
+        overlay.distance = add_excess(Bound::Finite(base_floor), overlay.distance);
         if written == 0 || overlay != previous {
             if written == output.len() {
                 return Err(PublishError::OutputCapacity);

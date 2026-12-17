@@ -1,71 +1,51 @@
-//! Laws for `BoundCombine` using the `Bound<CentiBp>` implementation.
+//! Algebraic laws for `add_excess` on `D_U = {0..=u64::MAX} ∪ {∞}`.
 
 use maker_risk::{Bound, CentiBp};
-use risk_calendar_core::BoundCombine;
+use risk_calendar_core::add_excess;
 
-fn finite(x: u64) -> Bound<CentiBp> {
-    Bound::Finite(CentiBp(x))
-}
-
-const SMALL: [u64; 6] = [0, 1, 2, 5, 100, u64::MAX];
-
-#[test]
-fn combine_is_associative() {
-    for a in SMALL {
-        for b in SMALL {
-            for c in SMALL {
-                let left = finite(a).combine(finite(b)).combine(finite(c));
-                let right = finite(a).combine(finite(b).combine(finite(c)));
-                assert_eq!(left, right, "assoc failed for {a}, {b}, {c}");
-            }
-        }
-    }
-}
+const ZERO: Bound<CentiBp> = Bound::Finite(CentiBp(0));
+const VALUES: [Bound<CentiBp>; 7] = [
+    ZERO,
+    Bound::Finite(CentiBp(1)),
+    Bound::Finite(CentiBp(2)),
+    Bound::Finite(CentiBp(500)),
+    Bound::Finite(CentiBp(u64::MAX - 1)),
+    Bound::Finite(CentiBp(u64::MAX)),
+    Bound::Unbounded,
+];
 
 #[test]
-fn combine_is_commutative() {
-    for a in SMALL {
-        for b in SMALL {
-            let ab = finite(a).combine(finite(b));
-            let ba = finite(b).combine(finite(a));
-            assert_eq!(ab, ba, "comm failed for {a}, {b}");
-        }
-    }
-}
-
-#[test]
-fn unbounded_is_absorbing() {
-    for a in SMALL {
+fn add_excess_laws() {
+    for a in VALUES {
         assert_eq!(
-            Bound::<CentiBp>::Unbounded.combine(finite(a)),
-            Bound::Unbounded
+            add_excess(a, ZERO),
+            a,
+            "right zero identity failed for {a:?}"
         );
-        assert_eq!(finite(a).combine(Bound::Unbounded), Bound::Unbounded);
-    }
-}
-
-#[test]
-fn combine_is_monotone() {
-    for a in SMALL {
-        for b in SMALL {
-            for c in SMALL {
+        assert_eq!(
+            add_excess(ZERO, a),
+            a,
+            "left zero identity failed for {a:?}"
+        );
+        assert_eq!(add_excess(a, Bound::Unbounded), Bound::Unbounded);
+        assert_eq!(add_excess(Bound::Unbounded, a), Bound::Unbounded);
+        for b in VALUES {
+            let ab = add_excess(a, b);
+            assert_eq!(ab, add_excess(b, a), "comm failed for {a:?}, {b:?}");
+            assert!(ab >= a && ab >= b, "dominance failed for {a:?}, {b:?}");
+            for c in VALUES {
+                assert_eq!(
+                    add_excess(ab, c),
+                    add_excess(a, add_excess(b, c)),
+                    "assoc failed for {a:?}, {b:?}, {c:?}"
+                );
                 if a <= b {
-                    let a_b = finite(a).combine(finite(c));
-                    let b_b = finite(b).combine(finite(c));
-                    assert!(a_b <= b_b, "monotone failed for {a}, {b}, {c}");
+                    assert!(
+                        add_excess(a, c) <= add_excess(b, c),
+                        "monotone failed for {a:?}, {b:?}, {c:?}"
+                    );
                 }
             }
-        }
-    }
-}
-
-#[test]
-fn combine_dominates_each_argument() {
-    for a in SMALL {
-        for b in SMALL {
-            let combined = finite(a).combine(finite(b));
-            assert!(combined >= finite(a), "dominance failed for {a}, {b}");
-            assert!(combined >= finite(b), "dominance failed for {a}, {b}");
         }
     }
 }

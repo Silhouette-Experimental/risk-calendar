@@ -56,7 +56,7 @@
 
 A market maker normally quotes at least 5 basis points (bp) from the reference price. The US Consumer Price Index (CPI) release and an OPEC production decision each raise this *floor* by 5 bp. Either event alone requires 10 bp.
 
-During the overlap, section 4.9 of the Event Risk Calendar PRD takes the larger spread multiplier. Both events double the base, so the floor stays at 10 bp. The calendar rule in _Risk Overlay Algebra_ adds the increases from these distinct catalysts to the base once, giving 15 bp.
+During the overlap, section 4.9 of the Event Risk Calendar PRD takes the larger spread multiplier. Both events double the base, so the floor stays at 10 bp. _Risk Overlay Algebra_ combines absolute distance floors by maximum; the calendar rule in this note (Definition E2) adds the increases from distinct catalysts to the base once, giving 15 bp.
 
 #example("Overlapping CPI and OPEC windows")[
   The volatility guard requires 12 bp. The maker takes the higher of the calendar and guard floors. A quote 13 bp from the reference price passes all other checks.
@@ -95,7 +95,7 @@ In the Aeneas bridge, `Calendar.publish_success` states that valid flat input wi
   The trajectory $f_e : NN arrow.r D$ gives the adjustment for event $e$ at each millisecond $tau$. It changes value finitely often. An adjustment $a = (L, G, M, V, x)$ contains four caps and an increase $x = Delta d$ above the base floor $d_0$. Outside its risk window, the event contributes $z = (oo, oo, oo, oo, 0)$.
 ]
 
-The caps limit position, total resting quote size, individual order size and quote validity. Each takes values in $NN_oo = NN union {oo}$. We measure distances in hundredths of a basis point and display examples in bp. The base $d_0$ and finite increases $x$ are integers in $[0,U]$. An increase may also be $oo$, strictly greater than the finite ceiling $U$. Write $a subset.eq.sq b$ when $b$ is at least as restrictive as $a$ in every field.
+The caps limit position, total resting quote size, individual order size and quote validity. Each takes values in $NN_oo = NN union {oo}$. We measure distances in hundredths of a basis point and display examples in bp. For a fixed finite ceiling $U in NN$, the base $d_0 in [0,U]$ is finite and each increase $x$ lies in $D_U = {0, ..., U} union {oo}$, with $oo$ strictly greater than $U$; write $D = NN_oo^4 times D_U$. Write $a subset.eq.sq b$ when $b$ is at least as restrictive as $a$ in every field.
 
 == Intra-cluster join
 
@@ -196,7 +196,7 @@ The service can omit 20 s and publish these pairs of start times (s) and floors 
 #pagebreak()
 = Laws of inter-cluster composition
 
-For $a,b in NN$, $min(U, min(U,a) + b) = min(U, a+b)$ because adding a non-negative term cannot lower a sum that has reached $U$. After grouping occurrences by catalyst, the service can add finite contributions in any order and saturate as it goes. An infinite contribution still gives $oo$, even after finite saturation.
+For $a,b in NN$, $min(U, min(U,a) + b) = min(U, a+b)$ because adding a non-negative term cannot lower a sum that has reached $U$. On $D_U$, capped addition $x (plus.o)_U y = min(U, x+y)$ (with $oo$ absorbing) is associative, commutative and monotone, with identity $0$: $x (plus.o)_U 0 = x$ whenever $x in D_U$, so inactive clusters and empty tree leaves leave the sum unchanged. After grouping occurrences by catalyst, the service can add finite contributions in any order and saturate as it goes. An infinite contribution still gives $oo$, even after finite saturation.
 
 #callout("E2, insertion and individual dominance")[
   Fix the asset, base $d_0$ and ceiling $U$.
@@ -205,7 +205,7 @@ For $a,b in NN$, $min(U, min(U,a) + b) = min(U, a+b)$ because adding a non-negat
 ]
 #proof("E2")[Insertion can only lower cap minima or raise existing catalyst maxima. New catalysts contribute non-negative increases. Finite saturation preserves order, and an infinite maximum stays infinite. This proves insertion. Apply it to ${e} subset.eq E$ to obtain individual dominance.]
 
-One active cluster with finite increase $x$ gives a floor of $min(U,d_0+x)$. Two distinct clusters each contributing $x$ give $2x$ before saturation, more than the join $max(x,x) = x$ when $x > 0$. A quote at distance $U$ meets a floor of $U$; no finite quote distance meets $oo$.
+One active cluster with finite increase $x$ gives a floor of $min(U,d_0+x)$. Two distinct clusters each contributing $x$ give $min(U, d_0 + 2x)$, strictly exceeding the join floor $min(U, d_0 + max(x,x)) = min(U, d_0 + x)$ whenever $x > 0$ and $d_0 + x < U$. A quote at distance $U$ meets a floor of $U$; no finite quote distance meets $oo$.
 
 #example("Grouping at 25 s")[
   In @worked the two FOMC entries contribute $max(10,7)$ bp. Adding OPEC gives $max(10,7)+5=15$ bp above base. Adding OPEC to the press conference before comparing it with the decision would give only $max(10,7+5)=12$ bp. The service needs to retain cluster identifiers until it has grouped all entries.
