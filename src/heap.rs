@@ -1,17 +1,15 @@
-//! Indexed min-heap and run-grouping helpers for `Cursor`.
+//! Indexed min-heap and run-grouping helpers for `Cursor` (written with explicit
+//! indices so Aeneas translates them without standard-library slice/heap models).
 
 use super::Cursor;
 
 pub(crate) fn swap(heap: &mut [Cursor], i: usize, j: usize) {
-    // Two copies avoid a separate Aeneas model for `slice::swap`.
     let a = heap[i];
     let b = heap[j];
     heap[i] = b;
     heap[j] = a;
 }
 
-// `sort_unstable_by_key` and `BinaryHeap` would require library models in
-// Aeneas. The same indexed min-heap serves both sorts and the time sweep.
 pub(crate) fn sift_down(heap: &mut [Cursor], len: usize, mut parent: usize) {
     while parent < len / 2 {
         let mut child = 2 * parent + 1;
@@ -47,7 +45,6 @@ pub(crate) fn heap_sort(heap: &mut [Cursor], mut len: usize) {
 }
 
 pub(crate) fn key_end(heap: &[Cursor], start: usize, len: usize) -> usize {
-    // Indexed runs avoid an Aeneas iterator model for `slice::chunk_by`.
     let key = heap[start].key;
     let mut end = start + 1;
     while end < len {

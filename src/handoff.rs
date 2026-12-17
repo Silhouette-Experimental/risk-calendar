@@ -36,13 +36,10 @@ pub enum Mode {
     Suspended,
 }
 
-// `skip_while` would need an Aeneas iterator model. The index bounds the
-// remaining reads when comparing trajectories with redundant segment starts.
 fn next_change(segments: &[Segment], i: usize) -> usize {
     let overlay = segments[i].overlay;
     let mut next = i + 1;
-    // Keep the indexed borrow out of the `&&` loop guard so Aeneas can
-    // end it within the loop body.
+    // Test inside the body so Aeneas ends the slice borrow within the loop.
     while next < segments.len() {
         if segments[next].overlay != overlay {
             break;
@@ -60,14 +57,11 @@ fn same_report(a: Source<'_>, b: Source<'_>) -> bool {
     {
         return false;
     }
-    // Compare the changes of the two trajectories, not their storage addresses.
-    // Indexed cursors avoid an Aeneas model for zipped filtered iterators.
+    // Compare semantic overlay changes rather than slice layout.
     let left = a.trajectory.segments();
     let right = b.trajectory.segments();
     let mut i = 0;
     let mut j = 0;
-    // Check the right cursor in the body instead of borrowing both slices
-    // in a compound Aeneas loop guard.
     while i < left.len() {
         if j == right.len() {
             return false;
@@ -88,8 +82,6 @@ fn same_report(a: Source<'_>, b: Source<'_>) -> bool {
 // remainders, but partial fills do not change the original quote terms or clip.
 fn survivors_fit<const N: usize>(reservations: &Book<N>, at: u128, limits: Overlay) -> bool {
     let mut gross = 0_i128;
-    // An indexed scan instead of `filter_map` gives Aeneas a slot-count bound
-    // and keeps each entry read independent of the next one.
     let mut i = 0;
     while i < N {
         match reservations.entry_at(i) {
@@ -120,8 +112,6 @@ fn latest_deadline<const N: usize>(
     buf: Millis,
 ) -> Option<u128> {
     let mut last = start;
-    // The indexed loop replaces `try_fold` so Aeneas can track the greatest
-    // deadline in the checked prefix without an iterator model.
     let mut slot = 0;
     while slot < N {
         if let Some(entry) = reservations.entry_at(slot) {
@@ -177,10 +167,7 @@ fn compatibility<const N: usize>(
     let mut i = source.trajectory.predecessor(now);
     let mut at = start;
     let mut mode = Mode::Normal;
-    // Merge the horizon cut with the segment starts by index instead of
-    // chaining iterators: Aeneas needs the current segment and a finite suffix.
-    // Aeneas cannot extract an early return inside the loop. Record the mode
-    // and advance to the exclusive stop on failure instead.
+    // Advance to `stop` on failure because Aeneas cannot extract an early loop return.
     while at < stop {
         let limits = local.join(source.view(now, at, segments[i].overlay));
         let mut fits = true;

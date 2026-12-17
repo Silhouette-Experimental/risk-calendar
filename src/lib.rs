@@ -93,8 +93,7 @@ pub struct Cursor {
     event_leaf: usize,
 }
 
-// Inlining this scan in `validate` gives Aeneas an unsupported break to
-// the outer loop. Indexing avoids an iterator model for `windows(2)`.
+// Separate helper: inlining in `validate` produces an outer-loop break unsupported by Aeneas.
 fn strictly_increasing(steps: &[AdjustmentStep], start: usize, end: usize) -> bool {
     let mut j = start + 1;
     while j < end {
@@ -114,8 +113,6 @@ fn validate(
     if occurrences.len() > heap.len() {
         return Err(PublishError::CursorCapacity);
     }
-    // Explicit indices give Aeneas the consumed prefix and adjacent-pair
-    // bounds without models for `iter().enumerate()` and `windows(2)`.
     let mut start = 0;
     let mut i = 0;
     while i < occurrences.len() {
@@ -152,8 +149,6 @@ fn identical(occurrences: &[Occurrence], steps: &[AdjustmentStep], a: Cursor, b:
     if record != occurrences[b.record] {
         return false;
     }
-    // Compare validated ranges by index instead of requiring an Aeneas
-    // specification for equality of dynamically sized subslices.
     let mut i = 0;
     while i < record.step_count {
         if steps[a.next + i] != steps[b.next + i] {
@@ -164,8 +159,7 @@ fn identical(occurrences: &[Occurrence], steps: &[AdjustmentStep], a: Cursor, b:
     true
 }
 
-// Aeneas cannot extract an early return from a nested loop in `deduplicate`.
-// An indexed scan avoids an iterator model for `iter().all(...)`.
+// Separate helper: Aeneas cannot extract an early return from a nested loop in `deduplicate`.
 fn replays_match(
     occurrences: &[Occurrence],
     steps: &[AdjustmentStep],
@@ -295,7 +289,6 @@ fn publish_pass(
         return Err(PublishError::TreeCapacity);
     }
     assign_leaves(heap, n);
-    // Indexed writes avoid an Aeneas model for `tree[..4*n].fill(...)`.
     let mut i = 0;
     while i < 4 * n {
         tree[i] = Overlay::FREE;

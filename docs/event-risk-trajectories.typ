@@ -84,7 +84,7 @@ Each FOMC meeting has its own cluster. Price moves from distinct clusters can st
 
 == Scope of verification
 
-The maker joins the published schedule with local limits (Definition 1 of _Risk Overlay Algebra_). In `RiskCalendar.EventAggregation`, `validate` checks occurrence records and returns a normalized `Input`. The model groups occurrences by catalyst, constructs the common breakpoints and proves correctness of the compressed schedule (E1), insertion and individual dominance (E2), and timed admission under each event (E3). `Risk.Operations` models the pending book, installation and recovery. These model results are independent of Rust extraction.
+The maker joins the published schedule with local limits (Definition 1 of _Risk Overlay Algebra_). In `RiskCalendar.Events` (`model/lean/RiskCalendar/EventAggregation.lean`), `validate` checks occurrence records and returns a normalized `Input`. The model groups occurrences by catalyst, constructs the common breakpoints and proves correctness of the compressed schedule (E1), insertion and individual dominance (E2), and timed admission under each event (E3). Upstream `Risk.Operations` models the pending book, installation and recovery. These model results are independent of Rust extraction.
 
 In the Aeneas bridge, `Calendar.publish_success` states that valid flat input with sufficient storage succeeds. `Calendar.publish_refines` recovers a validated revision from any success and identifies `output[..count]` with its compressed schedule. The `EndToEnd` theorems assume a represented book and a valid prior schedule if present. See `docs/verification-matrix.md` for individual assumptions. To rerun verification, follow the extraction and build steps under Local checks in `README.md`.
 
@@ -112,19 +112,6 @@ The join obeys T1. Since $a union.sq a = a$, repeating an entry leaves the clust
   $ m_k(tau) = max_(e in E_k) x_e(tau), quad d(tau) = min(U, d_0 + sum_(k in K) m_k(tau)). $
   The distance formula applies to finite inputs. If any $m_k(tau) = oo$, set $d(tau) = oo$ instead. Write $f_calendar = f_E$ for the resulting trajectory. With no occurrences, $f_E(tau) = (oo, oo, oo, oo, d_0)$.
 ]
-
-The table compares operations on two cluster increases. Only capped addition is the calendar rule. The other operations and the multiplier example below are illustrations, not verified production policies. In the illustrations, round fractional floors up once to whole hundredths of a basis point.
-
-#table(columns: (1.35fr, 1.35fr, 1.6fr),
-  hdr[Rule][Excess $x diamond y$][Interpretation], rule,
-  [Maximum], [$max(x,y)$], [The larger increase suffices.],
-  [Addition], [$x+y$], [Both increases apply in full.],
-  [Root-sum-of-squares (RSS)], [$sqrt(x^2+y^2)$], [Models uncorrelated shocks if increases scale with volatility.],
-  [General $p$-norm], [$(x^p+y^p)^(1/p)$, $p >= 1$], [Addition at 1, RSS at 2, maximum in the limit.],
-  [Capped addition], [$min(U,x+y)$], [Finite inputs lie in $[0,U]$. An infinite input gives $oo$.],
-)
-
-For comparison, multiplying finite factors $r_k >= 1$ would give $ceil(d_0 product_(k in K) r_k)$. An inactive cluster contributes a factor of 1.
 
 #pagebreak()
 = Slicing the schedule <slicing>
@@ -211,25 +198,7 @@ One active cluster with finite increase $x$ gives a floor of $min(U,d_0+x)$. Two
   In @worked the two FOMC entries contribute $max(10,7)$ bp. Adding OPEC gives $max(10,7)+5=15$ bp above base. Adding OPEC to the press conference before comparing it with the decision would give only $max(10,7+5)=12$ bp. The service needs to retain cluster identifiers until it has grouped all entries.
 ]
 
-#example("Rounding RSS")[
-  Suppose the increases are 1, 1 and 2 hundredths of a basis point. The exact sum of squares is 6. Rounding up once gives $ceil(sqrt(6)) = 3$. If we round each pair with $x diamond y = ceil(sqrt(x^2+y^2))$, the answer depends on which pair we take first:
-  $ (1 diamond 1) diamond 2 = 2 diamond 2 = 3, quad 1 diamond (1 diamond 2) = 1 diamond 3 = 4. $
-  To combine partial results, keep the sum of squares and take the square root once at publication.
-]
-
-== Comparison of distance rules
-
-At 25 s FOMC alone requires 15 bp and OPEC alone requires 10 bp. These correspond to multipliers of 3 and 2 on the 5 bp base. Assume the quote meets all four caps.
-
-#table(columns: (1fr, 1.4fr, auto, auto),
-  hdr[Rule][Calculation][Floor][Quote at 17 bp], rule,
-  [Maximum], [$5 + max(10,5)$], [15 bp], [Admit],
-  [RSS], [$5 + sqrt(10^2+5^2)$], [16.19 bp], [Admit],
-  [Capped addition], [$5 + 10 + 5$], [20 bp], [Refuse],
-  [Product of factors], [$5 times 3 times 2$], [30 bp], [Refuse],
-)
-
-The library publisher `maker_risk_calendar::publish` in `risk-calendar/src/lib.rs` caps finite sums at `u64::MAX` hundredths of a basis point. This prevents an overflow from turning a large increase into a small one.
+The publisher `risk_calendar::publish` in `src/lib.rs` caps finite sums at `u64::MAX` hundredths of a basis point (`risk_calendar::add_excess`), so finite overflow saturates at `u64::MAX` rather than wrapping.
 
 #pagebreak()
 = Admission under the combined schedule <connection>
@@ -270,9 +239,9 @@ If the service published 15 bp by mistake, it would still meet every individual 
 = Applying the schedule in the kernel
 #set par(spacing: 0.82em)
 
-The example (`cargo run --locked --example event_risk`) calls `calendar::publish` with one cursor per input record, four tree slots per distinct occurrence and space for the compressed schedule. Insufficient capacity returns an error without changing the output. The published distance is the finished calendar floor. The maker takes the maximum of that floor and its local floors, without adding the base or catalyst increases again. If the calendar and volatility guard both require 15 bp, `Overlay::join` gives 15 bp. This is idempotence (T1.3).
+The example (`cargo run --locked --features handoff --example event_risk`) calls `risk_calendar::publish` with one cursor per input record, four tree slots per distinct occurrence and space for the compressed schedule. Insufficient capacity returns an error without changing the output. The published distance is the finished calendar floor. The maker takes the maximum of that floor and its local floors, without adding the base or catalyst increases again. If the calendar and volatility guard both require 15 bp, `Overlay::join` gives 15 bp. This is idempotence (T1.3).
 
-In `src/lib.rs`, `Trajectory` holds the published segments. `Source` pairs them with the publication time, lease, forecast horizon and fallback. At issue time $t$, `Source::overlay_for` finds the tightest position band over $[t,t+Phi]$. For a quote valid for $v$ with settlement buffer $beta$, it checks the other limits over $[t,t+v+beta]$. With a constant volatility guard and base floor, the effective distance is
+In `maker-risk`, `Trajectory` holds the published segments. `Source` pairs them with the publication time, lease, forecast horizon and fallback. At issue time $t$, `Source::overlay_for` finds the tightest position band over $[t,t+Phi]$. For a quote valid for $v$ with settlement buffer $beta$, it checks the other limits over $[t,t+v+beta]$. With a constant volatility guard and base floor, the effective distance is
 
 $ d_"eff" = max(d_0, d_"guard", max_(tau in [t,t+v+beta]) view(tau).d). $
 
@@ -280,7 +249,7 @@ Let $C$ be the calendar overlay for this quote and $o$ the combined local limits
 
 $ Adm(o union.sq C,s,c) <=> Adm(o,s,c) and Adm(C,s,c). $
 
-`local_join_overlay_for_fits` in `proof/Schedule.lean` uses Proposition 4 to relate the check against $C$ to the maker's view of the schedule. The fallback cannot relax the published limits (T5), so E3 in @connection applies. `EndToEnd.publish_install_handoff` states this implication after installing exactly the counted prefix, using the ledger just before each successful commitment handoff:
+`local_join_overlay_for_fits` in `risk-kernel`'s `proof/Schedule.lean` uses Proposition 4 to relate the check against $C$ to the maker's view of the schedule. The fallback cannot relax the published limits (T5), so E3 in @connection applies. `EndToEnd.publish_install_handoff` states this implication after installing exactly the counted prefix via the optional `risk_calendar::handoff` adapter, using the ledger just before each successful commitment handoff:
 
 $ Adm(o union.sq C,s,c) ==> Adm_t(view,s,c) ==> Adm_t(f_calendar,s,c) ==> forall e in E, quad Adm_t(solo_e,s,c). $
 
@@ -301,7 +270,7 @@ If the CPI window ends exactly when the OPEC window starts and each adds 5 bp to
 
 == Lease expiry and schedule revisions
 
-For each source and asset, install a complete valid report atomically only at a strictly newer revision. Reject older reports and conflicting contents at the same revision. An identical replay leaves the publication time and lease unchanged. Renewal requires a newer revision.
+For each source and asset, install a complete valid report atomically only at a strictly newer `u64` revision (assuming revision numbers do not wrap). Reject older reports and conflicting contents at the same revision. Unlike occurrence deduplication during publication—which compares un-compressed step lists—report installation treats two schedules with identical changes (`same_report`) and matching metadata as a semantic replay, leaving the publication time and lease unchanged. Renewal requires a newer revision. A change to the common base floor $d_0$ requires republishing the calendar schedule.
 
 Suppose the forecast horizon covers the instants checked. `Maker::install` rejects a report stamped 20 s at 19.999 s as a future publication. Installed at 20 s with a 30 s lease, it remains current through 50 s, even if replayed at 45 s. At 50.001 s the maker also applies the fallback. If the report allows 40 lots, a fallback of 60 leaves the band at 40. A fallback of 20 cuts it to 20.
 
