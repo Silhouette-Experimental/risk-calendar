@@ -1,7 +1,8 @@
 import CalendarInput
 import CalendarTree
+import Support
 
-open Aeneas Aeneas.Std Result
+open Aeneas Aeneas.Std Result Support RiskCalendar.Events
 
 namespace CalendarSweep
 
@@ -114,21 +115,6 @@ private theorem fold_join (ys : List Risk.Overlay) (a : Risk.Overlay) :
   | nil => exact ((Risk.join_comm a Risk.free).trans (Risk.free_join a)).symm
   | cons x xs ih =>
     exact (ih (Risk.join a x)).trans (Risk.join_assoc a x (Risk.joinAll xs))
-
-private theorem join_same {xs ys : List Risk.Overlay}
-    (h : ∀ x, x ∈ xs ↔ x ∈ ys) : Risk.joinAll xs = Risk.joinAll ys :=
-  Risk.le_antisymm (Risk.joinAll_mono fun x hx => (h x).mp hx)
-    (Risk.joinAll_mono fun x hx => (h x).mpr hx)
-
-private theorem perm_front {x : Nat} {xs : List Nat} (h : x ∈ xs) :
-    ∃ rest, xs.Perm (x :: rest) := by
-  induction xs with
-  | nil => cases h
-  | cons y ys ih =>
-    rcases List.mem_cons.mp h with rfl | h
-    · exact ⟨ys, .refl _⟩
-    obtain ⟨rest, hr⟩ := ih h
-    exact ⟨y :: rest, (List.Perm.cons y hr).trans (.swap _ _ _)⟩
 
 private theorem fold_perm (a : Cells) {xs ys : List Nat} (h : xs.Perm ys)
     (b : Risk.Overlay) :
@@ -270,7 +256,7 @@ theorem cluster_root (h : Forest d xs n a v) (lay : Layout d p xs n)
   have he := frontier (h.lower i l r loc) (by omega) Risk.free
   rw [op, Risk.free_join, fold_join, Risk.free_join] at he
   rw [he, groupValue]
-  apply join_same
+  apply Risk.joinAll_congr
   intro o
   rw [List.mem_map, group_mem]
   have cell (j : Nat) (hl : l ≤ j) (hu : j < r) :
@@ -727,13 +713,6 @@ end Sweep
 
 /-! ## Initializing the extracted tree slice -/
 
-private theorem get_set {α : Type} (ys : List α) (i : Nat) (x : α)
-    (hi : i < ys.length) (j : Nat) :
-    (ys.set i x)[j]? = if j = i then some x else ys[j]? := by
-  induction ys generalizing i j with
-  | nil => simp at hi
-  | cons y ys ih => cases i <;> cases j <;> simp_all [List.set]
-
 structure Cleared (tree out : Slice Overlay) (n : Nat) : Prop where
   length_eq : out.val.length = tree.val.length
   free : ∀ j, j < 4 * n → view out j = Risk.free
@@ -953,46 +932,6 @@ private theorem Running.work_le {initial heap : Slice Cursor} {original tree : S
   · exact Nat.le_refl _
 
 set_option maxHeartbeats 1000000 in
-/-- The two actual `update_tree` calls install the new event value and then
-its catalyst root. This is also the intermediate-state specification for a
-single change within a batch. -/
-theorem update_pair_spec (lay : Layout d p xs n) (tree : Slice Overlay)
-    {v : Cells} (trees : Forest d xs n (view tree) v) (ht : 4 * n ≤ tree.val.length)
-    {i : Nat} (hi : i < n) (c : Cursor)
-    (ct : c.catalyst_leaf.val = topSlot xs i) (ce : c.event_leaf.val = eventSlot xs i)
-    (off : Std.Usize) (eo : off.val = 2 * c.catalyst_leaf.val) (o : Overlay) :
-    (do
-      let (cluster, tree₁) ← risk_calendar.update_tree tree off c.event_leaf o
-      let (_, tree₂) ← risk_calendar.update_tree tree₁ 0#usize c.catalyst_leaf cluster
-      ok tree₂) ⦃ out =>
-      out.val.length = tree.val.length ∧
-      Forest d xs n (view out) (put v i (Bridge.toOverlay o)) ∧
-      view out (2 * topSlot xs i + 1) =
-        groupValue d xs n (put v i (Bridge.toOverlay o)) (d.entry xs i).catalyst ∧
-      withBase base (root n (view out)) = modelValue d p xs n (put v i (Bridge.toOverlay o)) ⦄ := by
-  obtain ⟨l, r, loc⟩ := lay.locations i hi
-  have hs := slots loc
-  have hz : (0#usize).val = 0 := by scalar_tac
-  have bound₁ : off.val + 2 * (c.event_leaf.val / 2) + 1 < tree.val.length := by omega
-  refine WP.spec_bind (update_tree_spec tree off c.event_leaf o bound₁) ?_
-  rintro ⟨cluster, tree₁⟩ ⟨hl, hv, hr⟩
-  change tree₁.val.length = tree.val.length at hl
-  change view tree₁ = CalendarTree.replace off.val c.event_leaf.val (view tree)
-    (Bridge.toOverlay o) at hv
-  change Bridge.toOverlay cluster = view tree₁ (off.val + 1) at hr
-  have bound₂ : (0#usize).val + 2 * (c.catalyst_leaf.val / 2) + 1 < tree₁.val.length := by omega
-  refine WP.spec_bind (update_tree_spec tree₁ 0#usize c.catalyst_leaf cluster bound₂) ?_
-  rintro ⟨_, tree₂⟩ ⟨hl', hv', _⟩
-  change tree₂.val.length = tree₁.val.length at hl'
-  change view tree₂ = CalendarTree.replace (0#usize).val c.catalyst_leaf.val (view tree₁)
-    (Bridge.toOverlay cluster) at hv'
-  rw [eo, ct, ce] at hv
-  rw [hr, eo, ct, hz] at hv'
-  have h := trees.update lay loc (Bridge.toOverlay o) hv hv'
-  apply (WP.spec_ok _).mpr
-  exact ⟨hl'.trans hl, h, h.cluster_root lay hi, h.top_root lay⟩
-
-set_option maxHeartbeats 1000000 in
 /-- This loop terminates by the sum of unread steps, not by the number of
 active cursors: advancing a nonfinal step leaves that number unchanged. -/
 theorem apply_at_loop_spec (d : Data) (hf : d.Flat) (p : Revision base)
@@ -1156,7 +1095,7 @@ theorem group_at (lay : Layout d p xs n) {v : Cells} {t : Nat}
     (hv : ∀ i, i < n → v i = (d.entry xs i).traj t) (k : Nat) :
     groupValue d xs n v k = p.charge t k := by
   unfold groupValue RiskCalendar.Events.Input.charge Risk.Traj.joinAll
-  apply join_same
+  apply Risk.joinAll_congr
   intro o
   rw [group_mem, List.mem_map]
   constructor
@@ -1248,20 +1187,6 @@ theorem last_cut (h : Sweep d xs n (t + 1) (t + 1) heap tree q)
   · have := (h.later_cut lay hf hu e).1; omega
   · omega
 
-theorem exhausted (h : Sweep d xs n (t + 1) (t + 1) heap tree q)
-    (hq : q = 0) :
-    ∃ k, (∀ i, i < n → k i = count d xs i) ∧
-      Forest d xs n (view tree) (values d xs k) := by
-  obtain ⟨k, prog, rows, trees⟩ := h.rows
-  refine ⟨k, ?_, trees⟩
-  intro i hi
-  have hb := prog.bound i hi
-  by_cases hl : k i < count d xs i
-  · obtain ⟨c, hc, _⟩ := rows.complete i hi hl
-    rw [hq, List.take_zero] at hc
-    cases hc
-  · omega
-
 end Sweep
 
 abbrev AppliedResult := Std.Usize × Slice Cursor × Slice Overlay
@@ -1291,10 +1216,6 @@ theorem apply_at_spec (d : Data) (hf : d.Flat) (p : Revision base)
   obtain ⟨leaves, clusters, aggregate⟩ := hr.sweep.resolved lay hf
   exact ⟨hr, leaves, clusters, aggregate, hr.sweep.last_cut lay hf,
     hr.sweep.next_cut lay hf⟩
-
-/-- The first key agrees with the outer loop's initial zero timestamp. -/
-theorem initial_key (lay : Layout d p xs n) (hn : 0 < n) : keyAt xs 0 = 0 :=
-  lay.zero 0 hn
 
 /-- The exact conditional root read used by `publish_pass_loop1.body`.
 The empty calendar does not read a tree cell. -/
@@ -1327,21 +1248,5 @@ theorem add_base_spec (b : CentiBp) (o : Overlay) :
   change { Bridge.toOverlay o with dist := floor } =
     { Risk.join Risk.free (Bridge.toOverlay o) with dist := floor }
   rw [Risk.free_join]
-
-/-- Sampling after `apply_at` gives the model aggregate, before any decision
-about compression, output capacity, or writing the segment. -/
-theorem Applied.sample_spec {b : CentiBp} {p : Revision b.val} {n : Std.Usize}
-    {t q : Nat} {heap : Slice Cursor} {tree : Slice Overlay} {r : AppliedResult}
-    (h : Applied d p xs n.val t heap tree q r) :
-    (do
-      let o ← if n = 0#usize then ok Overlay.FREE else Slice.index_usize r.2.2 1#usize
-      let x ← risk_calendar.add_excess (.Finite b) o.distance
-      ok { o with distance := x }) ⦃ o => Bridge.toOverlay o = p.aggregate t ⦄ := by
-  refine WP.spec_bind (read_root_spec r.2.2 n h.drained.sweep.capacity) ?_
-  intro o ho
-  refine WP.spec_bind (add_base_spec b o) ?_
-  intro x hx
-  apply (WP.spec_ok _).mpr
-  rw [hx, ho, h.aggregate]
 
 end CalendarSweep

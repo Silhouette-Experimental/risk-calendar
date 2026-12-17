@@ -1,7 +1,8 @@
 import Book
 import Schedule
+import Support
 
-open Aeneas Aeneas.Std Result
+open Aeneas Aeneas.Std Result Support
 open maker_risk maker_risk.schedule maker_risk.book maker_risk.risk_calendar maker_risk.risk_calendar.handoff Bridge BookProof
 open Risk.Operations
 
@@ -9,13 +10,6 @@ namespace HandoffProof
 
 variable {N : Std.Usize} {x z : Maker N} {m u : Image} {now : Millis}
   {act : Action} {c : Commitment} {id : book.Id}
-
-private theorem returns {α : Type} {r : Result α} {P : α → Prop}
-    (h : r ⦃ v => P v ⦄) : ∃ v, r = ok v ∧ P v := by
-  cases r
-  case ret v => exact ⟨v, rfl, (WP.spec_ok v).mp h⟩
-  case vis e k => exact False.elim ((WP.spec_vis e k).mp h)
-  case div => exact False.elim (WP.spec_div.mp h)
 
 /-! ## Projection of the installed control and the current book -/
 
@@ -43,7 +37,7 @@ required of an installed report here. -/
 def ValidSchedule (x : Maker N) : Prop :=
   ∀ revision s, x.installed = some (revision, s) → Schedule.ValidSegs s.trajectory.val
 
-private theorem active_test (md : Mode) :
+theorem active_test (md : Mode) :
     core.cmp.PartialEq.ne.trait_default Mode.Insts.CoreCmpPartialEqMode md .Suspended =
       ok (decide (toMode md ≠ .suspended)) := by
   change (do let v ← Mode.Insts.CoreCmpPartialEqMode.eq md .Suspended; ok (!v)) = _
@@ -55,20 +49,6 @@ private theorem restricted_test (md : Mode) :
   cases md <;> simp [Mode.Insts.CoreCmpPartialEqMode.eq, Mode.read_discriminant, toMode]
 
 /-! ## Observing expiry at the handoff time -/
-
-theorem lease_live_spec (s : Source) (now : Millis) :
-    handoff.lease_live s now =
-      ok (decide (now.val ≤ s.published_at.val + s.lease.val)) := by
-  have h : handoff.lease_live s now ⦃ b =>
-      b = true ↔ now.val ≤ s.published_at.val + s.lease.val ⦄ := by
-    unfold handoff.lease_live
-    simp only [lift, bind_ok]
-    step as ⟨last, hlast⟩
-    simp only [decide_eq_true_eq]
-    constructor <;> intro hle <;> scalar_tac
-  obtain ⟨b, hb, he⟩ := returns h
-  rw [hb]
-  cases b <;> simp_all
 
 /-- The watch reads the aggregate ledger, not the slot array. -/
 noncomputable def observe (x : Maker N) (s : Source) (now : Millis) :
@@ -97,11 +77,11 @@ private theorem observe_spec (h : Represents x.windows.buf.val x.book m)
   by_cases hw : x.watch_expiry = true
   · by_cases hl : now.val ≤ s.published_at.val + s.lease.val
     · refine ⟨x.mode, x.watch_expiry, ?_, ?_, hs⟩
-      · simp [observe, hw, lease_live_spec, hl]
+      · simp [observe, hw, lease_live_eq, hl]
       · simp [afterWatch, Handoff.prepare, control, scan, hi, hs, report,
           Schedule.toSource, Nat.not_lt_of_ge hl]
     · have ht := Nat.lt_of_not_ge hl
-      have dead : handoff.lease_live s now = ok false := by simp [lease_live_spec, hl]
+      have dead : handoff.lease_live s now = ok false := by simp [lease_live_eq, hl]
       obtain ⟨upper, eu, hu⟩ := returns (hi_spec x.book.ledger)
       obtain ⟨lower, el, hlow⟩ := returns (lo_spec x.book.ledger)
       have gap : (upper != lower) = true ↔ m.book.state.hi ≠ m.book.state.lo := by

@@ -1,8 +1,9 @@
 import Handoff
 import Compatibility
 import Report
+import Support
 
-open Aeneas Aeneas.Std Result
+open Aeneas Aeneas.Std Result Support
 open maker_risk maker_risk.schedule maker_risk.book maker_risk.risk_calendar maker_risk.risk_calendar.handoff BookProof HandoffProof
 open Risk.Operations
 
@@ -10,13 +11,6 @@ namespace InstallProof
 
 variable {N : Std.Usize} {x z : Maker N} {m : Image} {original : Nat}
   {now : Millis} {r : handoff.Report}
-
-private theorem returns {α : Type} {a : Result α} {P : α → Prop}
-    (h : a ⦃ v => P v ⦄) : ∃ v, a = ok v ∧ P v := by
-  cases a
-  case ret v => exact ⟨v, rfl, (WP.spec_ok v).mp h⟩
-  case vis e k => exact False.elim ((WP.spec_vis e k).mp h)
-  case div => exact False.elim (WP.spec_div.mp h)
 
 /-! ## Stored deadlines and the scan -/
 
@@ -120,12 +114,6 @@ theorem suspend_spec (h : Represents original x.book m) (hv : ValidSchedule x) :
   apply (WP.spec_ok _).mpr
   exact ⟨⟨rfl, rfl, rfl, h, hv⟩, rfl, rfl⟩
 
-private theorem active_test (md : Mode) :
-    core.cmp.PartialEq.ne.trait_default Mode.Insts.CoreCmpPartialEqMode md .Suspended =
-      ok (decide (toMode md ≠ .suspended)) := by
-  change (do let v ← Mode.Insts.CoreCmpPartialEqMode.eq md .Suspended; ok (!v)) = _
-  cases md <;> simp [Mode.Insts.CoreCmpPartialEqMode.eq, Mode.read_discriminant, toMode]
-
 private def watch (md : Mode) (s : Source) (now : Millis) : Bool :=
   if toMode md = .normal then decide (now.val ≤ s.published_at.val + s.lease.val) else false
 
@@ -137,7 +125,7 @@ private theorem recheck_present {revision : Std.U64} {s : Source} {md : Mode}
   simp only [Maker.recheck, active_test, bind_ok, decide_eq_true_eq, ite_eq_left hs]
   cases md <;>
     simp [hi, he, Mode.Insts.CoreCmpPartialEqMode.eq, Mode.read_discriminant,
-      HandoffProof.lease_live_spec, watch, toMode]
+      lease_live_eq, watch, toMode]
 
 /-- With an installed report, a mismatched deadline suspends the maker and
 retains every slot. An already suspended maker also retains its watch. -/

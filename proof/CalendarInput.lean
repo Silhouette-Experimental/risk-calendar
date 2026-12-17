@@ -1,7 +1,8 @@
 import CalendarHeap
 import CalendarTree
+import Support
 
-open Aeneas Aeneas.Std Result
+open Aeneas Aeneas.Std Result Support RiskCalendar.Events
 
 namespace CalendarInput
 
@@ -107,8 +108,6 @@ def Good (d : Data) (i : Nat) : Prop :=
 def Flat (d : Data) : Prop :=
   (∀ i, i < d.size → d.Good i) ∧ d.offset d.size = d.steps.val.length
 
-def Decodes (d : Data) (es : List Event) : Prop := d.Flat ∧ es = d.events
-
 def Agrees (d : Data) : Prop :=
   ∀ e ∈ d.events, ∀ f ∈ d.events, e.id = f.id → e = f
 
@@ -132,10 +131,6 @@ theorem offset_mono (d : Data) {i j : Nat} (h : i ≤ j) : d.offset i ≤ d.offs
     by_cases he : i = j + 1
     · rw [he]
     · rw [offset]; exact Nat.le_trans (ih (by omega)) (Nat.le_add_right _ _)
-
-theorem ranges_disjoint (d : Data) {i j : Nat} (h : i < j) :
-    d.offset i + (d.record i).step_count.val ≤ d.offset j :=
-  d.offset_mono (show i + 1 ≤ j from h)
 
 theorem good_steps (d : Data) {i : Nat} (h : d.Good i) :
     RiskCalendar.Events.ValidSteps U64.max (d.row i).steps := by
@@ -247,12 +242,6 @@ private theorem read_cursor (h : Slice Cursor) (i : Std.Usize)
   rw [cursor_eq hi]
   step
   simp_all
-
-private theorem get_set (xs : List Cursor) (i : Nat) (v : Cursor) (hi : i < xs.length)
-    (j : Nat) : (xs.set i v)[j]? = if j = i then some v else xs[j]? := by
-  induction xs generalizing i j with
-  | nil => simp at hi
-  | cons x xs ih => cases i <;> cases j <;> simp_all [List.set]
 
 structure Write (xs ys : List Cursor) (i : Nat) (v : Cursor) : Prop where
   length_eq : ys.length = xs.length
@@ -469,13 +458,6 @@ theorem validate_spec (d : Data) (heap : Slice Cursor) :
     rw [← ho, ← hh]
     scalar_tac
 
-private theorem returns {α : Type} {m : Result α} {P : α → Prop}
-    (h : m ⦃ x => P x ⦄) : ∃ x, m = ok x ∧ P x := by
-  cases m with
-  | ret x => exact ⟨x, rfl, (WP.spec_ok x).mp h⟩
-  | vis e k => exact False.elim ((WP.spec_vis e k).mp h)
-  | div => exact False.elim (WP.spec_div.mp h)
-
 theorem validate_success (d : Data) (heap : Slice Cursor) (hf : d.Flat)
     (hc : d.size ≤ heap.val.length) :
     ∃ h, risk_calendar.validate d.occurrences d.steps heap = ok (.Ok (), h) ∧
@@ -531,18 +513,6 @@ theorem named_eq_iff (d : Data) {a b : Cursor} (ha : d.Refers a) (hb : d.Refers 
   simp only [Data.named, Data.row, RiskCalendar.Events.Event.mk.injEq, SameRecord,
     window_eq_iff, and_assoc]
 
-private theorem test_and (p q : Prop) [Decidable p] [Decidable q] :
-    (if decide p = true then ok (decide q) else ok false : Result Bool) =
-      ok (decide (p ∧ q)) := by
-  by_cases h : p <;> simp [h]
-
-private theorem ne_of_eq {α : Type} (inst : core.cmp.PartialEq α α) (a b : α)
-    (p : Prop) [Decidable p] (h : inst.eq a b = ok (decide p)) :
-    core.cmp.PartialEq.ne.trait_default inst a b ⦃ r => r = true ↔ ¬ p ⦄ := by
-  change (inst.eq a b >>= fun v => ok (!v)) ⦃ r => r = true ↔ ¬ p ⦄
-  rw [h]
-  by_cases hp : p <;> simp [hp, WP.spec_ok]
-
 theorem record_ne_spec (a b : Occurrence) :
     core.cmp.PartialEq.ne.trait_default Occurrence.Insts.CoreCmpPartialEqOccurrence a b
       ⦃ r => r = true ↔ ¬ SameRecord a b ⦄ := by
@@ -553,14 +523,6 @@ theorem record_ne_spec (a b : Occurrence) :
     KindId.Insts.CoreCmpPartialEqKindId.eq,
     CatalystId.Insts.CoreCmpPartialEqCatalystId.eq, bind_ok, test_and]
   simp [SameRecord, UScalar.eq_equiv]
-
-private theorem bound_test (inst : core.cmp.PartialEq Std.U64 Std.U64)
-    (h : ∀ x y, inst.eq x y = ok (decide (x = y))) (a b : Bound Std.U64) :
-    Bound.Insts.CoreCmpPartialEqBound.eq inst a b =
-      ok (decide (Bridge.toBound a = Bridge.toBound b)) := by
-  cases a <;> cases b <;>
-    simp [Bound.Insts.CoreCmpPartialEqBound.eq, Bound.read_discriminant,
-      core.cmp.impls.PartialEqShared.eq, h, Bridge.toBound, UScalar.eq_equiv]
 
 theorem point_ne_spec (a b : AdjustmentStep) :
     core.cmp.PartialEq.ne.trait_default AdjustmentStep.Insts.CoreCmpPartialEqAdjustmentStep a b
@@ -1017,33 +979,6 @@ theorem Compacted.extend {d : Data} {orig out out' : List Cursor} {start stop u 
     rw [hw.other i (by omega)]
     exact h.suffix i (by omega)
 
-private theorem perm_front {α : Type} {x : α} {xs : List α} (h : x ∈ xs) :
-    ∃ rest, xs.Perm (x :: rest) := by
-  induction xs with
-  | nil => cases h
-  | cons y ys ih =>
-    rcases List.mem_cons.mp h with rfl | h
-    · exact ⟨ys, .refl _⟩
-    obtain ⟨rest, hr⟩ := ih h
-    exact ⟨y :: rest, (List.Perm.cons y hr).trans (.swap _ _ _)⟩
-
-private theorem perm_of_same {α : Type} {xs ys : List α} (hx : xs.Nodup) (hy : ys.Nodup)
-    (same : ∀ x, x ∈ xs ↔ x ∈ ys) : xs.Perm ys := by
-  induction xs generalizing ys with
-  | nil =>
-    cases ys with
-    | nil => exact .nil
-    | cons y ys => have h := (same y).mpr (by simp); cases h
-  | cons x xs ih =>
-    obtain ⟨rest, hp⟩ := perm_front ((same x).mp (by simp))
-    obtain ⟨hn, hr⟩ := List.nodup_cons.mp (hp.nodup_iff.mp hy)
-    obtain ⟨hx, ht⟩ := List.nodup_cons.mp hx
-    refine (List.Perm.cons x (ih ht hr ?_)).trans hp.symm
-    intro y
-    by_cases he : y = x
-    · subst y; exact iff_of_false hx hn
-    · simpa only [List.mem_cons, he, false_or] using (same y).trans hp.mem_iff
-
 structure Normalized (d : Data) {base : Nat} (p : Revision base)
     (xs : List Cursor) (n : Nat) : Prop where
   bound : n ≤ xs.length
@@ -1417,26 +1352,6 @@ theorem assign_leaves_spec (d : Data) {base : Nat} (p : Revision base)
   intro out ha
   exact ⟨ha.length_eq.trans hs.length_eq, layout_of_assigning (h.sorted hs) ha⟩
 
-/-- Preparation uses one cursor per input row and four tree cells per distinct
-occurrence. The resulting layout is ready for the time sweep. -/
-theorem prepare_success (d : Data) (b : CentiBp) (heap : Slice Cursor) (tree : Slice Overlay)
-    {p : Revision b.val} (hf : d.Flat)
-    (hp : RiskCalendar.Events.validate U64.max b.val d.events = some p)
-    (hc : d.size ≤ heap.val.length) (ht : 4 * p.events.length ≤ tree.val.length) :
-    ∃ (h₁ : Slice Cursor) (n : Std.Usize) (h₂ out : Slice Cursor),
-      risk_calendar.validate d.occurrences d.steps heap = ok (.Ok (), h₁) ∧
-      risk_calendar.deduplicate d.occurrences d.steps h₁ = ok (.Ok n, h₂) ∧
-      risk_calendar.assign_leaves h₂ n = ok out ∧
-      n.val = p.events.length ∧ n.val ≤ d.size ∧ 4 * n.val ≤ tree.val.length ∧
-      out.val.length = heap.val.length ∧ Layout d p out.val n.val := by
-  obtain ⟨h₁, hv, hl₁, hi⟩ := validate_success d heap hf hc
-  have hb : d.size ≤ h₁.val.length := by rw [hl₁]; exact hc
-  obtain ⟨n, h₂, hd, hl₂, hcount, hn⟩ := deduplicate_success d b h₁ hf hi hb hp
-  have ht' : 4 * n.val ≤ tree.val.length := by rw [hn.count]; exact ht
-  obtain ⟨out, ha, hl₃, layout⟩ := returns (assign_leaves_spec d p h₂ tree n hn ht')
-  exact ⟨h₁, n, h₂, out, hv, hd, ha, hn.count, hcount, ht',
-    hl₃.trans (hl₂.trans hl₁), layout⟩
-
 namespace Layout
 
 variable {d : Data} {base n : Nat} {p : Revision base} {xs : List Cursor}
@@ -1512,21 +1427,6 @@ theorem first_time (hf : d.Flat) {i : Nat} (hi : i < n) :
 theorem change_times (hf : d.Flat) {i : Nat} (hi : i < n) :
     Ordered d.steps (cursor xs i).next.val (cursor xs i).end.val :=
   ((h.refers i hi).bounds hf).2.2.2.2
-
-theorem leaf_bounds {i : Nat} (hi : i < n) {len : Nat} (ht : 4 * n ≤ len) :
-    ∃ m, 0 < m ∧ n ≤ (cursor xs i).catalyst_leaf.val ∧
-      (cursor xs i).catalyst_leaf.val < 2 * n ∧
-      m ≤ (cursor xs i).event_leaf.val ∧ (cursor xs i).event_leaf.val < 2 * m ∧
-      2 * n ≤ 2 * (cursor xs i).catalyst_leaf.val ∧
-      2 * (cursor xs i).catalyst_leaf.val + 2 * m ≤ 4 * n ∧
-      2 * (cursor xs i).catalyst_leaf.val + (cursor xs i).event_leaf.val < len := by
-  obtain ⟨start, stop, loc⟩ := h.locations i hi
-  have hlo := loc.lower
-  have hup := loc.upper
-  have hb := loc.bound
-  rw [loc.top, loc.leaf]
-  exact ⟨stop - start, by omega, by omega, by omega, by omega, by omega,
-    by omega, by omega, by omega⟩
 
 end Layout
 

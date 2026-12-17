@@ -1,82 +1,12 @@
+mod common;
+
+use common::{OPEN, at, clip, close, drop_step, fill_step, floor, gross, maker, quote, report};
 use maker_risk::Bound::Finite;
 use maker_risk::MakerSide::{Buy, Sell};
 use maker_risk::{
-    Action, AdmitError, Book, CentiBp, Kind, Lots, MakerSide, Millis, Mismatch, Overlay, Refusal,
-    Segment, Stamp, Step, Windows,
+    Action, AdmitError, Book, Kind, Lots, Millis, Mismatch, Overlay, Refusal, Stamp, Windows,
 };
 use risk_calendar::handoff::{Decision, Maker, Mode, Report};
-
-const OPEN: [Segment; 1] = [Segment {
-    from: Millis(0),
-    overlay: Overlay::FREE,
-}];
-
-fn at(ms: u64, overlay: Overlay) -> Segment {
-    Segment {
-        from: Millis(ms),
-        overlay,
-    }
-}
-
-fn gross(size: u64) -> Overlay {
-    Overlay {
-        gross: Finite(Lots(size)),
-        ..Overlay::FREE
-    }
-}
-
-fn floor(distance: u64) -> Overlay {
-    Overlay {
-        distance: Finite(CentiBp(distance)),
-        ..Overlay::FREE
-    }
-}
-
-fn report(revision: u64, segments: &[Segment]) -> Report<'_> {
-    Report {
-        revision,
-        segments,
-        published_at: Millis(0),
-        lease: Millis(u64::MAX),
-        horizon: Millis(u64::MAX),
-        stale: Overlay::TOP,
-    }
-}
-
-fn maker<'a, const N: usize>(position: i64, ahead: u64, buf: u64) -> Maker<'a, N> {
-    Maker::new(
-        Book::new(position),
-        Windows {
-            ahead: Millis(ahead),
-            buf: Millis(buf),
-        },
-        Overlay::FREE,
-    )
-}
-
-fn quote(side: MakerSide, size: u64, validity: u64, distance: u64) -> Action {
-    Action::Quote {
-        side,
-        size: Lots(size),
-        validity: Millis(validity),
-        distance: CentiBp(distance),
-    }
-}
-
-fn close(side: MakerSide, size: u64) -> Action {
-    Action::Close {
-        side,
-        size: Lots(size),
-    }
-}
-
-fn drop_step(side: MakerSide, kind: Kind, size: u64) -> Step {
-    Step::Drop {
-        side,
-        kind,
-        size: Lots(size),
-    }
-}
 
 #[test]
 fn inherited_entries_must_be_issued_and_match_the_makers_buffer() {
@@ -353,16 +283,11 @@ fn only_a_newer_valid_report_can_replace_or_renew_the_lease() {
     assert_eq!(m.installed(), installed);
     assert_eq!(m.mode(), Mode::Restricted);
     assert_eq!(m.book().get(id).unwrap().remaining(), Lots(1));
-    assert_eq!(
-        m.install(
-            Millis(16),
-            Report {
-                revision: 8,
-                ..renewal
-            }
-        ),
-        Decision::Installed
-    );
+    let renewed = Report {
+        revision: 8,
+        ..renewal
+    };
+    assert_eq!(m.install(Millis(16), renewed), Decision::Installed);
     assert_eq!(m.mode(), Mode::Normal);
     assert!(m.handoff(Millis(16), action).unwrap().is_some());
 }
@@ -398,10 +323,6 @@ fn handoff_uses_the_actual_millisecond_and_current_local_limits() {
 
 #[test]
 fn original_terms_and_whole_book_band_have_different_windows() {
-    let clip = |n| Overlay {
-        clip: Finite(Lots(n)),
-        ..Overlay::FREE
-    };
     let validity = Overlay {
         validity: Finite(Millis(2)),
         ..Overlay::FREE
@@ -501,11 +422,7 @@ fn uncertain_delivery_and_timeout_never_release_a_reservation() {
     assert_eq!(m.resume_after_reconciliation(Millis(13)), Mode::Suspended);
     assert_eq!(m.book().get(id), Some(original));
 
-    let fill = Step::Fill {
-        side: Buy,
-        kind: Kind::Quote,
-        size: Lots(1),
-    };
+    let fill = fill_step(Buy, Kind::Quote, 1);
     m.confirm(id, fill).unwrap();
     assert_eq!(m.book().ledger().position(), 5);
     assert_eq!(m.book().get(id).unwrap().remaining(), Lots(1));

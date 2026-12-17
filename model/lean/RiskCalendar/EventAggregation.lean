@@ -539,7 +539,7 @@ private theorem input_eq {p q : Input ι κ γ U base} (h : p.events = q.events)
   cases h
   rfl
 
-private theorem perm_front {x : α} {xs : List α} (h : x ∈ xs) :
+theorem perm_front {x : α} {xs : List α} (h : x ∈ xs) :
     ∃ rest, xs.Perm (x :: rest) := by
   induction xs with
   | nil => cases h
@@ -549,7 +549,7 @@ private theorem perm_front {x : α} {xs : List α} (h : x ∈ xs) :
     obtain ⟨rest, hr⟩ := ih h
     exact ⟨y :: rest, (List.Perm.cons y hr).trans (.swap _ _ _)⟩
 
-private theorem perm_of_same {xs ys : List α} (hx : xs.Nodup) (hy : ys.Nodup)
+theorem perm_of_same {xs ys : List α} (hx : xs.Nodup) (hy : ys.Nodup)
     (same : ∀ x, x ∈ xs ↔ x ∈ ys) : xs.Perm ys := by
   induction xs generalizing ys with
   | nil =>

@@ -1,6 +1,7 @@
 import Admission
+import Support
 
-open Aeneas Aeneas.Std Result
+open Aeneas Aeneas.Std Result Support
 
 namespace CalendarHeap
 
@@ -99,15 +100,9 @@ private theorem drop_set (xs : List Cursor) (n i : Nat) (x : Cursor) (hi : i < n
 
 private theorem key_set (xs : List Cursor) (i k : Nat) (x : Cursor) (hi : i < xs.length) :
     key (xs.set i x) k = if k = i then x.key.val else key xs k := by
-  induction xs generalizing i k with
-  | nil => simp at hi
-  | cons y xs ih =>
-    cases i with
-    | zero => cases k <;> simp [List.set, key]
-    | succ i =>
-      cases k with
-      | zero => simp [List.set, key]
-      | succ k => simpa [List.set, key] using ih i k (Nat.lt_of_succ_lt_succ hi)
+  unfold key
+  rw [get_set xs i x hi k]
+  by_cases h : k = i <;> simp [h]
 
 /-- Both reads precede either write, including when the indices coincide. -/
 def Swapped (xs ys : List Cursor) (i j : Nat) : Prop :=

@@ -1,7 +1,8 @@
 import Book
 import Schedule
+import Support
 
-open Aeneas Aeneas.Std Result ControlFlow
+open Aeneas Aeneas.Std Result ControlFlow Support
 open maker_risk maker_risk.schedule maker_risk.book maker_risk.risk_calendar.handoff
 open Bridge BookProof Schedule
 
@@ -12,20 +13,6 @@ reservations in issue order. A prefix below means a prefix of slot numbers,
 not a prefix of the image list. -/
 
 variable {N : Std.Usize} {b : Book N} {m : Image} {original : Nat}
-
-private theorem returns {α : Type} {r : Result α} {P : α → Prop}
-    (h : r ⦃ x => P x ⦄) : ∃ x, r = ok x ∧ P x := by
-  cases r <;> simp [WP.spec_ok, WP.spec_div, WP.spec_vis] at h
-  exact ⟨_, rfl, h⟩
-
-private theorem successor {i n : Std.Usize} (hi : i < n) :
-    ∃ j, (i + 1#usize : Result Std.Usize) = ok j ∧ j.val = i.val + 1 := by
-  have h : (i + 1#usize : Result Std.Usize) ⦃ j => j.val = i.val + 1 ⦄ := by
-    step*
-  exact returns h
-
-private theorem wide_val (x : Std.U64) :
-    (core.convert.num.FromU128U64.from x).val = x.val := by scalar_tac
 
 private theorem slot_lt (h : Represents original b m) {e : Entry} (he : e ∈ m.live) :
     e.id.slot.val < N.val := by
@@ -516,14 +503,6 @@ private theorem points_iff (h : Represents original b m) {start buf last : Nat}
       exact ((hp τ ht).2 (Nat.le_trans hu (hall e he))).2 e he hu
   · rintro ⟨⟨hg, hw⟩, hb⟩ τ ht
     exact ⟨hb τ ht, fun _ => ⟨hg τ ht, fun e he hu => (hw e he).2 τ ht hu⟩⟩
-
-theorem lease_live_spec (s : Source) (now : Millis) :
-    lease_live s now ⦃ r => r = true ↔ now.val ≤ s.published_at.val + s.lease.val ⦄ := by
-  unfold lease_live
-  simp only [lift, bind_ok]
-  step as ⟨endpoint, he⟩
-  simp only [decide_eq_true_eq]
-  constructor <;> intro h <;> scalar_tac
 
 /-- With a live lease the horizon endpoint still belongs to the forecast.
 With a dead lease the fallback applies from the start. -/

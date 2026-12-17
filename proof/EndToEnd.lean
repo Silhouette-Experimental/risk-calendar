@@ -1,8 +1,9 @@
 import Calendar
 import Install
 import Lifecycle
+import Support
 
-open Aeneas Aeneas.Std Result
+open Aeneas Aeneas.Std Result Support
 open maker_risk maker_risk.schedule maker_risk.book maker_risk.risk_calendar maker_risk.risk_calendar.handoff
 open Bridge BookProof HandoffProof InstallProof
 open Risk.Operations
@@ -16,13 +17,6 @@ or change of local limits. -/
 
 variable {N : Std.Usize} {x y : Maker N} {m : Image} {original : Nat}
   {now : Millis} {r : handoff.Report}
-
-private theorem returns {α : Type} {a : Result α} {P : α → Prop}
-    (h : a ⦃ v => P v ⦄) : ∃ v, a = ok v ∧ P v := by
-  cases a
-  case ret v => exact ⟨v, rfl, (WP.spec_ok v).mp h⟩
-  case vis e k => exact False.elim ((WP.spec_vis e k).mp h)
-  case div => exact False.elim (WP.spec_div.mp h)
 
 /-- A first or strictly newer valid report is installed. The scan determines
 its mode; incompatibility does not turn installation into a refusal. -/

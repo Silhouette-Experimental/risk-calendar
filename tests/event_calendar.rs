@@ -25,6 +25,15 @@ struct Event<'a> {
     steps: &'a [Segment],
 }
 
+const fn event(id: u64, kind: u64, catalyst: u64, steps: &[Segment]) -> Event<'_> {
+    Event {
+        id,
+        kind,
+        catalyst,
+        steps,
+    }
+}
+
 const fn floor(centi_bp: u64) -> Overlay {
     Overlay {
         distance: Finite(CentiBp(centi_bp)),
@@ -46,24 +55,9 @@ const DECISION: &[Segment] = &[
     step(40_000, 0),
 ];
 const EVENTS: [Event<'static>; 3] = [
-    Event {
-        id: 1,
-        kind: 1,
-        catalyst: 1,
-        steps: DECISION,
-    },
-    Event {
-        id: 2,
-        kind: 2,
-        catalyst: 1,
-        steps: &[step(0, 0), step(20_000, 700), step(40_000, 0)],
-    },
-    Event {
-        id: 3,
-        kind: 3,
-        catalyst: 2,
-        steps: &[step(0, 0), step(25_000, 500), step(45_000, 0)],
-    },
+    event(1, 1, 1, DECISION),
+    event(2, 2, 1, &[step(0, 0), step(20_000, 700), step(40_000, 0)]),
+    event(3, 3, 2, &[step(0, 0), step(25_000, 500), step(45_000, 0)]),
 ];
 const WORKED: [Segment; 6] = [
     step(0, 500),
@@ -73,31 +67,40 @@ const WORKED: [Segment; 6] = [
     step(40_000, 1_000),
     step(45_000, 500),
 ];
-
 const SENTINEL: Segment = Segment {
     from: Millis(u64::MAX),
     overlay: Overlay::TOP,
 };
+const VALIDITY_ONLY: Segment = Segment {
+    from: Millis(1),
+    overlay: Overlay {
+        validity: Finite(Millis(3)),
+        ..Overlay::FREE
+    },
+};
 
 fn inputs(events: &[Event<'_>]) -> (Vec<Occurrence>, Vec<AdjustmentStep>) {
-    let mut records = Vec::new();
-    let mut steps = Vec::new();
-    for event in events {
-        records.push(Occurrence {
-            id: OccurrenceId(event.id),
-            kind: KindId(event.kind),
-            catalyst: CatalystId(event.catalyst),
-            step_count: event.steps.len(),
-        });
-        steps.extend(event.steps.iter().map(|s| AdjustmentStep {
+    let records = events
+        .iter()
+        .map(|e| Occurrence {
+            id: OccurrenceId(e.id),
+            kind: KindId(e.kind),
+            catalyst: CatalystId(e.catalyst),
+            step_count: e.steps.len(),
+        })
+        .collect();
+    let steps = events
+        .iter()
+        .flat_map(|e| e.steps)
+        .map(|s| AdjustmentStep {
             from: s.from,
             band: s.overlay.band,
             gross: s.overlay.gross,
             clip: s.overlay.clip,
             validity: s.overlay.validity,
             excess_dist: s.overlay.distance,
-        }));
-    }
+        })
+        .collect();
     (records, steps)
 }
 
@@ -106,7 +109,7 @@ fn publish_flat(
     records: &[Occurrence],
     steps: &[AdjustmentStep],
 ) -> Result<Vec<Segment>, PublishError> {
-    let mut output = vec![SENTINEL; steps.len().max(1)];
+    let mut output = vec![SENTINEL; steps.len().max(1) + 2];
     let count = risk_calendar::publish(
         base,
         records,
@@ -117,6 +120,7 @@ fn publish_flat(
     )
     .inspect_err(|_| assert!(output.iter().all(|&s| s == SENTINEL)))?;
     assert!(Trajectory::new(&output[..count]).is_some());
+    assert!(output[count..].iter().all(|&s| s == SENTINEL));
     output.truncate(count);
     Ok(output)
 }
@@ -133,20 +137,15 @@ fn at(segments: &[Segment], t: Millis) -> Overlay {
 fn reference_at(base: CentiBp, events: &[Event<'_>], t: Millis) -> Overlay {
     let mut limits = Overlay::FREE;
     let mut maxima = BTreeMap::new();
-    for Event {
-        catalyst, steps, ..
-    } in events
-    {
-        let current = at(steps, t);
+    for e in events {
+        let current = at(e.steps, t);
         limits.band = limits.band.min(current.band);
         limits.gross = limits.gross.min(current.gross);
         limits.clip = limits.clip.min(current.clip);
         limits.validity = limits.validity.min(current.validity);
-        let extra = maxima.entry(catalyst).or_insert(Finite(CentiBp(0)));
+        let extra = maxima.entry(e.catalyst).or_insert(Finite(CentiBp(0)));
         *extra = (*extra).max(current.distance);
     }
-
-    // Sum the catalyst maxima in a wider type and clamp only once.
     let mut total = u128::from(base.0);
     for extra in maxima.into_values() {
         let Finite(x) = extra else {
@@ -159,18 +158,15 @@ fn reference_at(base: CentiBp, events: &[Event<'_>], t: Millis) -> Overlay {
     limits
 }
 
-// The fixtures are short enough to scan every millisecond without computing
-// breakpoints or keeping track of active events.
 fn checked_schedule(base: CentiBp, events: &[Event<'_>]) -> Vec<Segment> {
     let actual = published(base, events);
     let last = events
         .iter()
-        .flat_map(|Event { steps, .. }| *steps)
+        .flat_map(|e| e.steps)
         .map(|s| s.from.0)
         .max()
         .unwrap_or(0);
     let mut segments: Vec<Segment> = Vec::new();
-    // Check through 5 ms even when all intervals in the endpoint grid are empty.
     for ms in (0..=last.max(5)).chain([u64::MAX]) {
         let from = Millis(ms);
         let overlay = reference_at(base, events, from);
@@ -219,7 +215,6 @@ fn check(limits: Overlay, action: &Action) -> Result<(), Refusal> {
 
 #[test]
 fn worked_schedule_omits_the_masked_presser_start() {
-    // At 20 s the decision still contributes 10 bp. Both FOMC steps end at 40 s.
     assert_eq!(checked_schedule(BASE, &EVENTS), WORKED);
 }
 
@@ -245,10 +240,10 @@ fn settlement_window_includes_its_endpoint() {
 fn seventeen_bp_passes_each_event_but_fails_the_calendar() {
     let now = Millis(25_000);
     let action = quote(1_000, 1_700);
-    for (event, distance) in EVENTS.into_iter().zip([1_500, 1_200, 1_000]) {
-        let solo = checked_schedule(BASE, &[event]);
+    for (ev, distance) in EVENTS.into_iter().zip([1_500, 1_200, 1_000]) {
+        let solo = checked_schedule(BASE, &[ev]);
         let limits = source(&solo).overlay_for(now, WINDOWS, &action);
-        assert_eq!(limits, floor(distance), "{}", event.id);
+        assert_eq!(limits, floor(distance), "{}", ev.id);
         assert_eq!(check(limits, &action), Ok(()));
     }
     let segments = published(BASE, &EVENTS);
@@ -274,15 +269,9 @@ fn lease_includes_fifty_seconds() {
 #[test]
 fn repeated_reports_share_a_meeting_but_distinct_meetings_add() {
     let [decision, presser, _] = EVENTS;
-    let other = Event {
-        id: 4,
-        kind: 1,
-        catalyst: 3,
-        steps: DECISION,
-    };
     let t = Millis(25_000);
     let repeated = checked_schedule(BASE, &[decision, presser, decision, presser]);
-    let distinct = checked_schedule(BASE, &[decision, other]);
+    let distinct = checked_schedule(BASE, &[decision, event(4, 1, 3, DECISION)]);
     assert_eq!(at(&repeated, t), floor(1_500));
     assert_eq!(at(&distinct, t), floor(2_500));
 }
@@ -290,18 +279,8 @@ fn repeated_reports_share_a_meeting_but_distinct_meetings_add() {
 #[test]
 fn simultaneous_handoff_leaves_the_last_floor_in_force() {
     const HANDOFF: [Event<'static>; 2] = [
-        Event {
-            id: 1,
-            kind: 1,
-            catalyst: 1,
-            steps: &[step(0, 0), step(1, 500), step(2, 0)],
-        },
-        Event {
-            id: 2,
-            kind: 2,
-            catalyst: 2,
-            steps: &[step(0, 0), step(2, 500)],
-        },
+        event(1, 1, 1, &[step(0, 0), step(1, 500), step(2, 0)]),
+        event(2, 2, 2, &[step(0, 0), step(2, 500)]),
     ];
     assert_eq!(checked_schedule(BASE, &[]), [step(0, 500)]);
     let segments = checked_schedule(BASE, &HANDOFF);
@@ -319,21 +298,9 @@ fn finite_saturation_and_infinity_both_clear_on_recovery() {
         },
     };
     const EXTREMES: [Event<'static>; 2] = [
-        Event {
-            id: 1,
-            kind: 1,
-            catalyst: 1,
-            steps: &[step(0, u64::MAX - 400), step(2, 100)],
-        },
-        Event {
-            id: 2,
-            kind: 2,
-            catalyst: 2,
-            steps: &[step(0, 0), step(1, 500), INFINITE, step(4, 0)],
-        },
+        event(1, 1, 1, &[step(0, u64::MAX - 400), step(2, 100)]),
+        event(2, 2, 2, &[step(0, 0), step(1, 500), INFINITE, step(4, 0)]),
     ];
-    // At zero only the base pushes the sum past MAX. At 1 ms the increases
-    // alone exceed MAX. At 2 ms the smaller increase must take effect exactly.
     let segments = checked_schedule(BASE, &EXTREMES);
     assert_eq!(
         segments,
@@ -348,7 +315,6 @@ fn finite_saturation_and_infinity_both_clear_on_recovery() {
 }
 
 fn interval(start: u64, end: u64, n: u64) -> Vec<Segment> {
-    // An empty interval never turns on. A start at zero replaces the free step.
     if start == end {
         return vec![step(0, 0)];
     }
@@ -375,27 +341,15 @@ fn all_three_interval_endpoint_combinations() {
     for &(a, b) in &intervals {
         for &(c, d) in &intervals {
             for &(e, f) in &intervals {
+                let s1 = interval(a, b, 10);
+                let s2 = interval(c, d, 7);
+                let s3 = interval(e, f, 5);
                 checked_schedule(
                     CentiBp(5),
                     &[
-                        Event {
-                            id: 3,
-                            kind: 1,
-                            catalyst: 10,
-                            steps: &interval(a, b, 10),
-                        },
-                        Event {
-                            id: 1,
-                            kind: 2,
-                            catalyst: 10,
-                            steps: &interval(c, d, 7),
-                        },
-                        Event {
-                            id: 2,
-                            kind: 3,
-                            catalyst: 20,
-                            steps: &interval(e, f, 5),
-                        },
+                        event(3, 1, 10, &s1),
+                        event(1, 2, 10, &s2),
+                        event(2, 3, 20, &s3),
                     ],
                 );
             }
@@ -403,76 +357,28 @@ fn all_three_interval_endpoint_combinations() {
     }
 }
 
-const VALIDITY_ONLY: Segment = Segment {
-    from: Millis(1),
-    overlay: Overlay {
-        validity: Finite(Millis(3)),
-        ..Overlay::FREE
-    },
-};
-
 #[test]
 fn interleaved_catalysts_and_uneven_groups() {
-    // The full input has five catalysts with group sizes 3, 3, 1, 1 and 1.
-    // At 1 ms only validity changes, under a larger distance in the same group.
-    let events: [Event<'_>; 9] = [
-        Event {
-            id: 90,
-            kind: 1,
-            catalyst: 7,
-            steps: &[step(0, 9), step(2, 0)],
-        },
-        Event {
-            id: 40,
-            kind: 1,
-            catalyst: 3,
-            steps: &[step(0, 6), step(3, 0)],
-        },
-        Event {
-            id: 50,
-            kind: 2,
-            catalyst: 7,
-            steps: &[step(0, 8), step(3, 0)],
-        },
-        Event {
-            id: 0,
-            kind: 3,
-            catalyst: 0,
-            steps: &[step(0, 1)],
-        },
-        Event {
-            id: 30,
-            kind: 4,
-            catalyst: 3,
-            steps: &[step(0, 3), step(4, 4)],
-        },
-        Event {
-            id: 60,
-            kind: 5,
-            catalyst: 7,
-            steps: &[step(0, 7)],
-        },
-        Event {
-            id: u64::MAX,
-            kind: 1,
-            catalyst: u64::MAX,
-            steps: &[step(0, 2)],
-        },
-        Event {
-            id: 10,
-            kind: 6,
-            catalyst: 3,
-            steps: &[step(0, 0), VALIDITY_ONLY, step(4, 0)],
-        },
-        Event {
-            id: 20,
-            kind: 7,
-            catalyst: 9,
-            steps: &[step(0, 4)],
-        },
+    const UNEVEN: [Event<'static>; 9] = [
+        event(90, 1, 7, &[step(0, 9), step(2, 0)]),
+        event(40, 1, 3, &[step(0, 6), step(3, 0)]),
+        event(50, 2, 7, &[step(0, 8), step(3, 0)]),
+        event(0, 3, 0, &[step(0, 1)]),
+        event(30, 4, 3, &[step(0, 3), step(4, 4)]),
+        event(60, 5, 7, &[step(0, 7)]),
+        event(u64::MAX, 1, u64::MAX, &[step(0, 2)]),
+        event(10, 6, 3, &[step(0, 0), VALIDITY_ONLY, step(4, 0)]),
+        event(20, 7, 9, &[step(0, 4)]),
     ];
-    for len in 1..=events.len() {
-        checked_schedule(BASE, &events[..len]);
+    let mut prev = checked_schedule(BASE, &[]);
+    for len in 1..=UNEVEN.len() {
+        let cur = checked_schedule(BASE, &UNEVEN[..len]);
+        // E2 insertion monotonicity: inserting occurrences only tightens limits.
+        for ms in 0..=5 {
+            let t = Millis(ms);
+            assert_eq!(at(&prev, t).join(at(&cur, t)), at(&cur, t));
+        }
+        prev = cur;
     }
 }
 
@@ -480,15 +386,7 @@ fn interleaved_catalysts_and_uneven_groups() {
 fn a_step_can_start_at_the_last_millisecond() {
     let steps = [step(0, 0), step(u64::MAX, 50)];
     assert_eq!(
-        published(
-            BASE,
-            &[Event {
-                id: 1,
-                kind: 1,
-                catalyst: 1,
-                steps: &steps
-            }]
-        ),
+        published(BASE, &[event(1, 1, 1, &steps)]),
         [step(0, 500), step(u64::MAX, 550)]
     );
 }
@@ -497,33 +395,18 @@ fn a_step_can_start_at_the_last_millisecond() {
 fn malformed_steps_are_rejected_before_compression() {
     use PublishError::InvalidSteps;
 
-    // Every adjustment in the second record is masked by the first.
     let invalid: &[&[Segment]] = &[
         &[step(1, 0)],
         &[step(0, 0), step(0, 0)],
         &[step(0, 0), step(2, 0), step(1, 0)],
     ];
     for &bad in invalid {
-        let (records, steps) = inputs(&[
-            Event {
-                id: 1,
-                kind: 1,
-                catalyst: 1,
-                steps: &[step(0, 10)],
-            },
-            Event {
-                id: 2,
-                kind: 2,
-                catalyst: 1,
-                steps: bad,
-            },
-        ]);
+        let (records, steps) = inputs(&[event(1, 1, 1, &[step(0, 10)]), event(2, 2, 1, bad)]);
         assert_eq!(publish_flat(BASE, &records, &steps), Err(InvalidSteps));
     }
 
     let (mut records, steps) = inputs(&EVENTS[..2]);
     assert_eq!(publish_flat(BASE, &[], &steps), Err(InvalidSteps));
-    // The second record has three steps. Check zero, trailing and missing entries.
     for count in [0, 2, 4, usize::MAX] {
         records[1].step_count = count;
         assert_eq!(publish_flat(BASE, &records, &steps), Err(InvalidSteps));
@@ -534,48 +417,23 @@ fn malformed_steps_are_rejected_before_compression() {
 
 #[test]
 fn replays_must_match_the_original_uncompressed_record() {
-    let original = Event {
-        id: 7,
-        kind: 1,
-        catalyst: 8,
-        steps: &[step(0, 0), step(1, 0)],
-    };
-    let conflicts: [Event<'_>; 6] = [
+    const ORIGINAL: Event<'static> = event(7, 1, 8, &[step(0, 0), step(1, 0)]);
+    const CONFLICTS: [Event<'static>; 6] = [
         Event {
             kind: 2,
-            ..original
+            ..ORIGINAL
         },
         Event {
             catalyst: 9,
-            ..original
+            ..ORIGINAL
         },
-        Event {
-            id: 7,
-            kind: 1,
-            catalyst: 8,
-            steps: &[step(0, 0)],
-        },
-        Event {
-            id: 7,
-            kind: 1,
-            catalyst: 8,
-            steps: &[step(0, 0), step(2, 0)],
-        },
-        Event {
-            id: 7,
-            kind: 1,
-            catalyst: 8,
-            steps: &[step(0, 0), step(1, 1)],
-        },
-        Event {
-            id: 7,
-            kind: 1,
-            catalyst: 8,
-            steps: &[step(0, 0), VALIDITY_ONLY],
-        },
+        event(7, 1, 8, &[step(0, 0)]),
+        event(7, 1, 8, &[step(0, 0), step(2, 0)]),
+        event(7, 1, 8, &[step(0, 0), step(1, 1)]),
+        event(7, 1, 8, &[step(0, 0), VALIDITY_ONLY]),
     ];
-    for conflict in conflicts {
-        let (records, steps) = inputs(&[original, conflict]);
+    for conflict in CONFLICTS {
+        let (records, steps) = inputs(&[ORIGINAL, conflict]);
         assert_eq!(
             publish_flat(BASE, &records, &steps),
             Err(PublishError::ConflictingOccurrence)
@@ -589,10 +447,10 @@ fn capacity_errors_leave_output_unchanged_and_scratch_reusable() {
 
     let [decision, presser, opec] = EVENTS;
     let (records, steps) = inputs(&[presser, opec, decision, presser]);
-    // Four records, three distinct occurrences and six compressed segments.
     let mut cursors = [Cursor::default(); 4];
     let mut tree = [Overlay::TOP; 12];
     let mut output = [SENTINEL; WORKED.len()];
+
     for (n, slots, capacity, error) in [
         (3, 12, 6, CursorCapacity),
         (4, 11, 6, TreeCapacity),

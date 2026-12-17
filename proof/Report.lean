@@ -1,70 +1,20 @@
 import Schedule
+import Support
 
-open Aeneas Aeneas.Std Result
+open Aeneas Aeneas.Std Result Support
 open maker_risk maker_risk.schedule maker_risk.risk_calendar Bridge Schedule
 
 namespace ReportProof
-
-private theorem returns {α : Type} {r : Result α} {P : α → Prop}
-    (h : r ⦃ x => P x ⦄) : ∃ x, r = ok x ∧ P x := by
-  cases r <;> simp [WP.spec_ok, WP.spec_div, WP.spec_vis] at h
-  exact ⟨_, rfl, h⟩
-
-/-! ## Extracted equality tests -/
-
-private theorem eq_and {a b : Result Bool} {P Q : Prop}
-    (ha : a ⦃ x => x = true ↔ P ⦄) (hb : b ⦃ x => x = true ↔ Q ⦄) :
-    (do let x ← a; if x then b else ok false) ⦃ x => x = true ↔ P ∧ Q ⦄ := by
-  obtain ⟨x, hx, hp⟩ := returns ha
-  cases x <;> simp [hx, WP.spec_ok, ← hp]
-  exact hb
-
-private theorem ne_and {a b : Result Bool} {P Q : Prop}
-    (ha : a ⦃ x => x = false ↔ P ⦄) (hb : b ⦃ x => x = true ↔ Q ⦄) :
-    (do let x ← a; if x then ok false else b) ⦃ x => x = true ↔ P ∧ Q ⦄ := by
-  obtain ⟨x, hx, hp⟩ := returns ha
-  cases x <;> simp [hx, WP.spec_ok, ← hp]
-  exact hb
-
-private theorem ne_spec {α : Type} (inst : core.cmp.PartialEq α α) (x y : α)
-    {P : Prop} (h : inst.eq x y ⦃ b => b = true ↔ P ⦄) :
-    core.cmp.PartialEq.ne.trait_default inst x y ⦃ b => b = false ↔ P ⦄ := by
-  change (do let b ← inst.eq x y; ok (!b)) ⦃ r => r = false ↔ P ⦄
-  obtain ⟨b, hb, hp⟩ := returns h
-  cases b <;> simp [hb, WP.spec_ok, ← hp]
 
 private theorem millis_eq (x y : Millis) :
     Millis.Insts.CoreCmpPartialEqMillis.eq x y ⦃ b => b = true ↔ x.val = y.val ⦄ := by
   simp [Millis.Insts.CoreCmpPartialEqMillis.eq, WP.spec_ok, UScalar.eq_equiv]
 
-private theorem bound_eq (inst : core.cmp.PartialEq Std.U64 Std.U64)
-    (he : ∀ x y, inst.eq x y = ok (decide (x = y))) (x y : Bound Std.U64) :
-    Bound.Insts.CoreCmpPartialEqBound.eq inst x y ⦃ b => b = true ↔ toBound x = toBound y ⦄ := by
-  cases x <;> cases y <;>
-    simp [Bound.Insts.CoreCmpPartialEqBound.eq, Bound.read_discriminant,
-      core.cmp.impls.PartialEqShared.eq, he, WP.spec_ok, toBound, UScalar.eq_equiv]
-
-private theorem overlay_eq (x y : Overlay) :
-    Overlay.Insts.CoreCmpPartialEqOverlay.eq x y ⦃ b => b = true ↔ toOverlay x = toOverlay y ⦄ := by
-  have lots := bound_eq Lots.Insts.CoreCmpPartialEqLots (fun _ _ => rfl)
-  have millis := bound_eq Millis.Insts.CoreCmpPartialEqMillis (fun _ _ => rfl)
-  have distance := bound_eq CentiBp.Insts.CoreCmpPartialEqCentiBp (fun _ _ => rfl)
-  simp only [Overlay.Insts.CoreCmpPartialEqOverlay.eq, toOverlay, Risk.Overlay.mk.injEq]
-  refine eq_and (lots x.band y.band) ?_
-  refine eq_and (lots x.gross y.gross) ?_
-  refine eq_and (lots x.clip y.clip) ?_
-  exact eq_and (millis x.validity y.validity) (distance x.distance y.distance)
-
-private theorem overlay_ne (x y : Overlay) :
-    core.cmp.PartialEq.ne.trait_default Overlay.Insts.CoreCmpPartialEqOverlay x y
-      ⦃ b => b = false ↔ toOverlay x = toOverlay y ⦄ :=
-  ne_spec Overlay.Insts.CoreCmpPartialEqOverlay x y (overlay_eq x y)
-
 private theorem segment_ne (x y : Segment) :
     core.cmp.PartialEq.ne.trait_default Segment.Insts.CoreCmpPartialEqSegment x y
       ⦃ b => b = false ↔ x.from.val = y.from.val ∧ toOverlay x.overlay = toOverlay y.overlay ⦄ :=
   ne_spec Segment.Insts.CoreCmpPartialEqSegment x y
-    (eq_and (millis_eq x.from y.from) (overlay_eq x.overlay y.overlay))
+    (eq_and (millis_eq x.from y.from) (overlay_eq_spec x.overlay y.overlay))
 
 /-! ## Skipping redundant starts -/
 
@@ -94,7 +44,7 @@ theorem next_change_spec (t : Trajectory) (i : Std.Usize) (hi : i.val < t.val.le
     split
     · next hj =>
       step as ⟨cur, hcur⟩
-      obtain ⟨diff, hd, he⟩ := returns (overlay_ne cur.overlay seg.overlay)
+      obtain ⟨diff, hd, he⟩ := returns (overlay_ne_false cur.overlay seg.overlay)
       simp only [hd, bind_ok]
       subst hcur hseg
       split
@@ -322,7 +272,7 @@ theorem same_report_spec (a b : Source) (ha : ValidSegs a.trajectory.val)
   refine ne_and (millis_ne a.published_at b.published_at) ?_
   refine ne_and (millis_ne a.lease b.lease) ?_
   refine ne_and (millis_ne a.horizon b.horizon) ?_
-  refine ne_and (overlay_ne a.stale b.stale) ?_
+  refine ne_and (overlay_ne_false a.stale b.stale) ?_
   exact same_report_loop_spec a.trajectory b.trajectory ha hb
 
 theorem same_report_iff {a b : Source} (ha : ValidSegs a.trajectory.val)

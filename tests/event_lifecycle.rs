@@ -1,10 +1,13 @@
+mod common;
+
+use common::{close, drop_step, fill_step, maker, quote, report};
 use maker_risk::Bound::{Finite, Unbounded};
 use maker_risk::MakerSide::{Buy, Sell};
 use maker_risk::{
-    Action, AdmitError, Book, Bound, CentiBp, Kind, Ledger, Lots, Millis, Mismatch, Overlay,
-    Pending, Refusal, Segment, Step, Windows,
+    Action, AdmitError, Bound, CentiBp, Kind, Ledger, Lots, Millis, Mismatch, Overlay, Pending,
+    Refusal, Segment,
 };
-use risk_calendar::handoff::{Decision, Maker, Mode, Report};
+use risk_calendar::handoff::{Decision, Mode, Report};
 use risk_calendar::{self, AdjustmentStep, CatalystId, Cursor, KindId, Occurrence, OccurrenceId};
 
 fn worked(opec_clip: Bound<Lots>) -> [Segment; 6] {
@@ -22,8 +25,11 @@ fn worked(opec_clip: Bound<Lots>) -> [Segment; 6] {
         validity: Unbounded,
         excess_dist: Finite(CentiBp(excess)),
     };
-    // The decision and press conference share the FOMC catalyst.
     let events = [event(1, 1, 4), event(2, 1, 3), event(3, 2, 3)];
+    let opec = AdjustmentStep {
+        clip: opec_clip,
+        ..step(25_000, 500)
+    };
     let steps = [
         step(0, 0),
         step(10_000, 1_000),
@@ -33,10 +39,7 @@ fn worked(opec_clip: Bound<Lots>) -> [Segment; 6] {
         step(20_000, 700),
         step(40_000, 0),
         step(0, 0),
-        AdjustmentStep {
-            clip: opec_clip,
-            ..step(25_000, 500)
-        },
+        opec,
         step(45_000, 0),
     ];
     let mut segments = [Segment {
@@ -75,43 +78,28 @@ fn ledger(position: i64, bids: u64, sell_closes: u64) -> Ledger {
 fn worked_calendar_through_handoff_settlement_and_revision_recovery() {
     let segments = worked(Unbounded);
     let tighter = worked(Finite(Lots(3)));
-    let report = Report {
-        revision: 1,
-        segments: &segments,
+    let first_report = Report {
         published_at: Millis(20_000),
         lease: Millis(30_000),
         horizon: Millis(300_000),
-        stale: Overlay::TOP,
+        ..report(1, &segments)
     };
-    let windows = Windows {
-        ahead: Millis(4_000),
-        buf: Millis(1_000),
-    };
-    let mut m = Maker::new(Book::<2>::new(0), windows, Overlay::FREE);
-    let quote = |size, distance| Action::Quote {
-        side: Buy,
-        size: Lots(size),
-        validity: Millis(1_000),
-        distance: CentiBp(distance),
-    };
-    let drop_bid = |size| Step::Drop {
-        side: Buy,
-        kind: Kind::Quote,
-        size: Lots(size),
-    };
+    let mut m = maker::<2>(0, 4_000, 1_000);
+    let bid = |size, distance| quote(Buy, size, 1_000, distance);
+    let drop_bid = |size| drop_step(Buy, Kind::Quote, size);
 
     let issue = Millis(25_000);
     assert_eq!(segments[2].from, issue);
     assert_eq!(segments[2].overlay.distance, Finite(CentiBp(2_000)));
-    assert_eq!(m.install(issue, report), Decision::Installed);
+    assert_eq!(m.install(issue, first_report), Decision::Installed);
     assert_eq!(m.mode(), Mode::Normal);
     assert_eq!(
-        m.handoff(issue, quote(4, 1_700)),
+        m.handoff(issue, bid(4, 1_700)),
         Err(AdmitError::Refused(Refusal::Distance))
     );
     assert_eq!(m.book().ledger(), &Ledger::default());
 
-    let at_floor = quote(4, 2_000);
+    let at_floor = bid(4, 2_000);
     let first = m.handoff(issue, at_floor).unwrap().unwrap();
     let second = m.handoff(issue, at_floor).unwrap().unwrap();
     assert_ne!(first, second);
@@ -119,12 +107,7 @@ fn worked_calendar_through_handoff_settlement_and_revision_recovery() {
     assert_eq!(untouched.remaining(), Lots(4));
     assert_eq!(m.book().ledger(), &ledger(0, 8, 0));
 
-    let fill = Step::Fill {
-        side: Buy,
-        kind: Kind::Quote,
-        size: Lots(2),
-    };
-    m.confirm(first, fill).unwrap();
+    m.confirm(first, fill_step(Buy, Kind::Quote, 2)).unwrap();
     let partial = m.book().get(first).unwrap();
     assert_eq!(partial.issued_at(), issue);
     assert_eq!(partial.deadline(), 27_000);
@@ -144,12 +127,11 @@ fn worked_calendar_through_handoff_settlement_and_revision_recovery() {
     assert_eq!(m.book().get(first), Some(partial));
     assert_eq!(m.book().ledger(), &ledger(2, 2, 0));
 
-    // The remaining two lots fit the new clip, but the original four do not.
     let revision = Report {
         revision: 2,
         segments: &tighter,
         published_at: now,
-        ..report
+        ..first_report
     };
     assert_eq!(m.install(now, revision), Decision::Installed);
     assert_eq!(m.mode(), Mode::Restricted);
@@ -160,7 +142,7 @@ fn worked_calendar_through_handoff_settlement_and_revision_recovery() {
         ..revision
     };
     for (packet, expected) in [
-        (report, Decision::Stale),
+        (first_report, Decision::Stale),
         (revision, Decision::Replay),
         (conflict, Decision::Conflict),
     ] {
@@ -169,23 +151,19 @@ fn worked_calendar_through_handoff_settlement_and_revision_recovery() {
         assert_eq!(m.mode(), Mode::Restricted);
         assert_eq!(m.book().get(first), Some(partial));
     }
-    let small = quote(1, 2_000);
+    let small = bid(1, 2_000);
     assert_eq!(
         m.handoff(now, small),
         Err(AdmitError::Refused(Refusal::Band))
     );
     assert_eq!(m.book().ledger(), &ledger(2, 2, 0));
 
-    // The original deadline is inclusive, even after a fill and a revision.
     let end = Millis(27_000);
     assert_eq!(m.recheck(end), Mode::Restricted);
-    let reduce = Action::Close {
-        side: Sell,
-        size: Lots(1),
-    };
+    let reduce = close(Sell, 1);
     let close_id = m.handoff(end, reduce).unwrap().unwrap();
-    let close = m.book().get(close_id).unwrap();
-    assert_eq!(close.deadline(), 28_000);
+    let close_entry = m.book().get(close_id).unwrap();
+    assert_eq!(close_entry.deadline(), 28_000);
     assert_eq!(m.book().ledger(), &ledger(2, 2, 1));
     m.confirm(first, drop_bid(2)).unwrap();
     assert_eq!(m.book().get(first), None);
@@ -202,8 +180,6 @@ fn worked_calendar_through_handoff_settlement_and_revision_recovery() {
     assert_eq!(m.book().get(reopened).unwrap().deadline(), 29_000);
     assert_eq!(m.book().ledger(), &ledger(2, 1, 1));
 
-    // Reconciliation finds the uncertain close still pending at its deadline.
-    // One millisecond later A2 has failed; neither reservation can be released.
     m.suspend();
     assert_eq!(m.mode(), Mode::Suspended);
     assert_eq!(
@@ -212,6 +188,6 @@ fn worked_calendar_through_handoff_settlement_and_revision_recovery() {
     );
     assert_eq!(m.resume_after_reconciliation(Millis(28_000)), Mode::Normal);
     assert_eq!(m.recheck(Millis(28_001)), Mode::Suspended);
-    assert_eq!(m.book().get(close_id), Some(close));
+    assert_eq!(m.book().get(close_id), Some(close_entry));
     assert_eq!(m.book().ledger(), &ledger(2, 1, 1));
 }

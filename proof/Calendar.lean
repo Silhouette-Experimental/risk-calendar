@@ -1,7 +1,8 @@
 import CalendarSweep
 import Schedule
+import Support
 
-open Aeneas Aeneas.Std Result
+open Aeneas Aeneas.Std Result Support RiskCalendar.Events
 
 namespace Calendar
 
@@ -12,44 +13,6 @@ abbrev Status := core.result.Result Std.Usize PublishError
 abbrev Response := Status × Slice Cursor × Slice Overlay × Slice Segment
 
 def decode (s : Segment) : Nat × Risk.Overlay := (s.from.val, Bridge.toOverlay s.overlay)
-
-private theorem returns {α : Type} {m : Result α} {P : α → Prop}
-    (h : m ⦃ x => P x ⦄) : ∃ x, m = ok x ∧ P x := by
-  cases m with
-  | ret x => exact ⟨x, rfl, (WP.spec_ok x).mp h⟩
-  | vis e k => exact False.elim ((WP.spec_vis e k).mp h)
-  | div => exact False.elim (WP.spec_div.mp h)
-
-/-! ## The extracted comparison and output write -/
-
-private theorem test_and (p q : Prop) [Decidable p] [Decidable q] :
-    (if decide p = true then ok (decide q) else ok false : Result Bool) =
-      ok (decide (p ∧ q)) := by
-  by_cases h : p <;> simp [h]
-
-private theorem bound_test (inst : core.cmp.PartialEq Std.U64 Std.U64)
-    (h : ∀ x y, inst.eq x y = ok (decide (x = y))) (a b : Bound Std.U64) :
-    Bound.Insts.CoreCmpPartialEqBound.eq inst a b =
-      ok (decide (Bridge.toBound a = Bridge.toBound b)) := by
-  cases a <;> cases b <;>
-    simp [Bound.Insts.CoreCmpPartialEqBound.eq, Bound.read_discriminant,
-      core.cmp.impls.PartialEqShared.eq, h, Bridge.toBound, UScalar.eq_equiv]
-
-/-- Compression compares all five fields, including finite versus unbounded distance. -/
-theorem overlay_ne_spec (a b : Overlay) :
-    core.cmp.PartialEq.ne.trait_default Overlay.Insts.CoreCmpPartialEqOverlay a b
-      ⦃ v => v = true ↔ Bridge.toOverlay a ≠ Bridge.toOverlay b ⦄ := by
-  have he : Overlay.Insts.CoreCmpPartialEqOverlay.eq a b =
-      ok (decide (Bridge.toOverlay a = Bridge.toOverlay b)) := by
-    have hl := bound_test Lots.Insts.CoreCmpPartialEqLots (fun _ _ => rfl)
-    have hm := bound_test Millis.Insts.CoreCmpPartialEqMillis (fun _ _ => rfl)
-    have hd := bound_test CentiBp.Insts.CoreCmpPartialEqCentiBp (fun _ _ => rfl)
-    simp only [Overlay.Insts.CoreCmpPartialEqOverlay.eq, hl, hm, hd, bind_ok, test_and]
-    simp [Bridge.toOverlay]
-  change (Overlay.Insts.CoreCmpPartialEqOverlay.eq a b >>= fun v => ok (!v))
-    ⦃ v => v = true ↔ Bridge.toOverlay a ≠ Bridge.toOverlay b ⦄
-  rw [he]
-  by_cases h : Bridge.toOverlay a = Bridge.toOverlay b <;> simp [h, WP.spec_ok]
 
 /-- The count is logical in both passes. Only the writing pass changes the slice. -/
 structure Buffer (write : Bool) (initial out : Slice Segment) (k : Nat) (ys : Points) : Prop where
@@ -568,16 +531,6 @@ private theorem compress_length (ys : Points) :
   | nil => exact Nat.le_refl _
   | cons x xs => exact Nat.succ_le_succ (changes_length x.2 xs)
 
-private theorem perm_front {x : Nat} {xs : List Nat} (h : x ∈ xs) :
-    ∃ rest, xs.Perm (x :: rest) := by
-  induction xs with
-  | nil => cases h
-  | cons y ys ih =>
-    rcases List.mem_cons.mp h with rfl | h
-    · exact ⟨ys, .refl _⟩
-    obtain ⟨rest, hr⟩ := ih h
-    exact ⟨y :: rest, (List.Perm.cons y hr).trans (.swap _ _ _)⟩
-
 private theorem length_inclusion {xs ys : List Nat} (hx : xs.Nodup)
     (sub : ∀ x ∈ xs, x ∈ ys) : xs.length ≤ ys.length := by
   induction xs generalizing ys with
@@ -770,42 +723,34 @@ theorem publish_failure (d : Data) (b : CentiBp) (heap : Slice Cursor)
       omega
 
 theorem publish_invalid (d : Data) (b : CentiBp) (heap : Slice Cursor)
-    (tree : Slice Overlay) (out : Slice Segment) (hc : d.size ≤ heap.val.length)
-    (bad : ¬ d.Flat) :
+    (tree : Slice Overlay) (out : Slice Segment) (hc : d.size ≤ heap.val.length) (bad : ¬ d.Flat) :
     risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
-      z.1 = .Err .InvalidSteps ∧ z.2.2.2 = out ⦄ := by
-  apply publish_failure
-  left
-  rw [plan, ite_eq_right (Nat.not_lt_of_ge hc), ite_eq_right bad]
+      z.1 = .Err .InvalidSteps ∧ z.2.2.2 = out ⦄ :=
+  publish_failure d b heap tree out _
+    (.inl (by rw [plan, ite_eq_right (Nat.not_lt_of_ge hc), ite_eq_right bad]))
 
 theorem publish_conflict (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (tree : Slice Overlay) (out : Slice Segment) (hc : d.size ≤ heap.val.length)
     (hf : d.Flat) (bad : d.Conflict) :
     risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
-      z.1 = .Err .ConflictingOccurrence ∧ z.2.2.2 = out ⦄ := by
-  apply publish_failure
-  left
-  rw [plan, ite_eq_right (Nat.not_lt_of_ge hc), ite_eq_left hf,
-    (d.model_none_iff b hf).mpr bad]
+      z.1 = .Err .ConflictingOccurrence ∧ z.2.2.2 = out ⦄ :=
+  publish_failure d b heap tree out _ (.inl (by
+    rw [plan, ite_eq_right (Nat.not_lt_of_ge hc), ite_eq_left hf, (d.model_none_iff b hf).mpr bad]))
 
 theorem publish_cursor_capacity (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (tree : Slice Overlay) (out : Slice Segment) (short : heap.val.length < d.size) :
     risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
-      z.1 = .Err .CursorCapacity ∧ z.2.2.2 = out ⦄ := by
-  apply publish_failure
-  left
-  rw [plan, ite_eq_left short]
+      z.1 = .Err .CursorCapacity ∧ z.2.2.2 = out ⦄ :=
+  publish_failure d b heap tree out _ (.inl (by rw [plan, ite_eq_left short]))
 
 theorem publish_tree_capacity (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (tree : Slice Overlay) (out : Slice Segment) {p : Revision b.val}
     (hf : d.Flat) (hp : RiskCalendar.Events.validate U64.max b.val d.events = some p)
     (hc : d.size ≤ heap.val.length) (short : tree.val.length < 4 * p.events.length) :
     risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
-      z.1 = .Err .TreeCapacity ∧ z.2.2.2 = out ⦄ := by
-  apply publish_failure
-  left
-  simp only [plan, ite_eq_right (Nat.not_lt_of_ge hc), ite_eq_left hf, hp,
-    ite_eq_right (Nat.not_le_of_lt short)]
+      z.1 = .Err .TreeCapacity ∧ z.2.2.2 = out ⦄ :=
+  publish_failure d b heap tree out _ (.inl (by
+    simp [plan, ite_eq_right (Nat.not_lt_of_ge hc), hf, hp, Nat.not_le_of_lt short]))
 
 theorem publish_output_capacity (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (tree : Slice Overlay) (out : Slice Segment) {p : Revision b.val}

@@ -1,18 +1,12 @@
 import Admission
 import RiskCalendar.EventAggregation
+import Support
 
-open Aeneas Aeneas.Std Result
+open Aeneas Aeneas.Std Result Support
 
 namespace CalendarTree
 
 open Bridge maker_risk maker_risk.schedule
-
-private theorem returns {α : Type} {m : Result α} {P : α → Prop}
-    (h : m ⦃ x => P x ⦄) : ∃ x, m = ok x ∧ P x := by
-  cases m with
-  | ret x => exact ⟨x, rfl, (WP.spec_ok x).mp h⟩
-  | vis e k => exact False.elim ((WP.spec_vis e k).mp h)
-  | div => exact False.elim (WP.spec_div.mp h)
 
 theorem bound_eq (a b : Bound Std.U64) : toBound a = toBound b ↔ a = b := by
   cases a <;> cases b <;> simp [toBound, UScalar.eq_equiv]
@@ -51,18 +45,6 @@ theorem add_excess_spec (a b : Bound CentiBp) :
     simp only [Nat.min_eq_right hfit, hs]
   · have hover : U64.max ≤ x.val + y.val := by scalar_tac
     simp only [WP.spec_ok, Nat.min_eq_left hover, hmax]
-
-theorem add_excess_iff (a b d : Bound CentiBp) :
-    risk_calendar.add_excess a b = ok d ↔
-      toBound d = RiskCalendar.Events.add U64.max (toBound a) (toBound b) := by
-  constructor
-  · intro h
-    have he := of_spec (add_excess_spec a b) h
-    exact he
-  · intro hd
-    obtain ⟨x, hx, he⟩ := returns (add_excess_spec a b)
-    rw [(bound_eq d x).mp (hd.trans he.symm)]
-    exact hx
 
 /-! ## One-based trees in a shared workspace -/
 
@@ -254,13 +236,6 @@ private theorem read_spec (t : Slice Overlay) (i : Std.Usize) (hi : i.val < t.va
   step
   simp_all
 
-private theorem get_set (xs : List Overlay) (i : Nat) (v : Overlay)
-    (hi : i < xs.length) (j : Nat) :
-    (xs.set i v)[j]? = if j = i then some v else xs[j]? := by
-  induction xs generalizing i j with
-  | nil => simp at hi
-  | cons x xs ih => cases i <;> cases j <;> simp_all [List.set]
-
 private theorem write_spec (t : Slice Overlay) (i : Std.Usize) (v : Overlay)
     (hi : i.val < t.val.length) :
     Slice.update t i v ⦃ u =>
@@ -389,49 +364,5 @@ theorem update_tree_spec (tree : Slice Overlay) (off node : Std.Usize) (value : 
   refine ⟨hu.trans hs, ?_, ?_⟩
   · rw [hw, hv, hiv, replace]
   · rw [hr, hjv]
-
-theorem update_tree_total (tree : Slice Overlay) (off node : Std.Usize) (value : Overlay)
-    (hb : off.val + 2 * (node.val / 2) + 1 < tree.val.length) :
-    ∃ r, risk_calendar.update_tree tree off node value = ok r ∧
-      ∀ s, risk_calendar.update_tree tree off node value = ok s → s = r := by
-  obtain ⟨r, hr, _⟩ := returns (update_tree_spec tree off node value hb)
-  refine ⟨r, hr, ?_⟩
-  intro s hs
-  refine of_spec (p := fun x => x = r) ?_ hs
-  rw [hr, WP.spec_ok]
-
-/-- Unchanged model cells give equality of the original extracted overlays. -/
-theorem unchanged {t u : Slice Overlay} {off i : Nat} {v : Risk.Overlay}
-    (hlen : u.val.length = t.val.length) (hv : view u = replace off i (view t) v)
-    (k : Nat) (hk : k < t.val.length) (hne : k ≠ off + i)
-    (ha : ∀ p, Above i p → k ≠ off + p) : u.val[k]? = t.val[k]? := by
-  have hku : k < u.val.length := by omega
-  have he : view u k = view t k := by
-    rw [hv, replace_other off i (view t) v k hne ha]
-  rw [view_get u k hku, view_get t k hk] at he
-  rw [List.getElem?_eq_getElem hku, List.getElem?_eq_getElem hk, (overlay_eq _ _).mp he]
-
-/-- Outside the allocated tree, including its unused slot zero, scratch is untouched. -/
-theorem outside {t u : Slice Overlay} {off i n : Nat} {v : Risk.Overlay}
-    (hlen : u.val.length = t.val.length) (hv : view u = replace off i (view t) v)
-    (hi : 0 < i) (hb : i < 2 * n) (k : Nat) (hk : k < t.val.length)
-    (hout : k ≤ off ∨ off + 2 * n ≤ k) : u.val[k]? = t.val[k]? := by
-  refine unchanged hlen hv k hk (by omega) ?_
-  intro p hp
-  have := hp.bounds
-  omega
-
-/-- A leaf update preserves the tree equations and returns the fold of the new leaves. -/
-theorem update_tree_root_spec (tree : Slice Overlay) (off node : Std.Usize) (value : Overlay)
-    (n : Nat) (hs : off.val + 2 * n ≤ tree.val.length)
-    (hi : n ≤ node.val) (hb : node.val < 2 * n) (ht : Consistent off.val n (view tree)) :
-    risk_calendar.update_tree tree off node value ⦃ r =>
-      Consistent off.val n (view r.2) ∧
-      toOverlay r.1 = foldTree off.val n
-        (fun j => if j = node.val then toOverlay value else view tree (off.val + j)) 1 ⦄ := by
-  refine WP.spec_mono (update_tree_spec tree off node value (path_bound hs hb)) ?_
-  rintro r ⟨_, hv, hr⟩
-  rw [hr, hv]
-  exact ⟨consistent_replace ht hi _, root_after_replace ht hi hb _⟩
 
 end CalendarTree

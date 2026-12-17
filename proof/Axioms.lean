@@ -17,7 +17,7 @@ run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let external := #[`core.fmt.Formatter.debug_c_like_enum_write_str]
   let ours (m : Name) :=
-    [`Risk, `MakerRisk, `Bridge, `Admission, `Schedule, `Book, `RiskCalendar,
+    [`Risk, `MakerRisk, `Bridge, `Admission, `Schedule, `Book, `RiskCalendar, `Support,
      `CalendarHeap, `CalendarTree, `CalendarInput, `CalendarSweep, `Calendar,
      `Report, `Compatibility, `Handoff, `Install, `Lifecycle, `EndToEnd].any
       (·.isPrefixOf m)
