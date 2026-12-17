@@ -8,7 +8,6 @@ use maker_risk::{
 use risk_calendar::{
     self, AdjustmentStep, CatalystId, Cursor, KindId, Occurrence, OccurrenceId, PublishError,
 };
-use std::num::NonZeroUsize;
 
 const BASE: CentiBp = CentiBp(500);
 const WINDOWS: Windows = Windows {
@@ -88,7 +87,7 @@ fn inputs(events: &[Event<'_>]) -> (Vec<Occurrence>, Vec<AdjustmentStep>) {
             id: OccurrenceId(event.id),
             kind: KindId(event.kind),
             catalyst: CatalystId(event.catalyst),
-            step_count: NonZeroUsize::new(event.steps.len()).unwrap(),
+            step_count: event.steps.len(),
         });
         steps.extend(event.steps.iter().map(|s| AdjustmentStep {
             from: s.from,
@@ -524,11 +523,13 @@ fn malformed_steps_are_rejected_before_compression() {
 
     let (mut records, steps) = inputs(&EVENTS[..2]);
     assert_eq!(publish_flat(BASE, &[], &steps), Err(InvalidSteps));
-    // The second record has three steps. Check trailing and missing entries.
-    for count in [2, 4, usize::MAX] {
-        records[1].step_count = NonZeroUsize::new(count).unwrap();
+    // The second record has three steps. Check zero, trailing and missing entries.
+    for count in [0, 2, 4, usize::MAX] {
+        records[1].step_count = count;
         assert_eq!(publish_flat(BASE, &records, &steps), Err(InvalidSteps));
     }
+    records[1].step_count = 0;
+    assert_eq!(publish_flat(BASE, &records, &steps[..3]), Err(InvalidSteps));
 }
 
 #[test]

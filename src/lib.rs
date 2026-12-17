@@ -2,8 +2,6 @@
 //! The upstream calendar chooses all three IDs. Only catalyst equality determines
 //! which occurrences share an increase in minimum quote distance.
 
-use std::num::NonZeroUsize;
-
 use maker_risk::{Bound, CentiBp, Lots, Millis, Overlay, Segment};
 
 mod heap;
@@ -22,14 +20,12 @@ pub struct CatalystId(pub u64);
 
 /// Each record consumes the next `step_count` entries of the flat step slice.
 /// The counts must account for the entire slice, including identical replays.
-/// A zero step count is unrepresentable: callers must construct via
-/// `NonZeroUsize::new` or validate before building an `Occurrence`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Occurrence {
     pub id: OccurrenceId,
     pub kind: KindId,
     pub catalyst: CatalystId,
-    pub step_count: NonZeroUsize,
+    pub step_count: usize,
 }
 
 /// Caps are absolute. `excess_dist` is an increase above the common base floor.
@@ -71,6 +67,8 @@ pub enum PublishError {
 pub fn add_excess(a: Bound<CentiBp>, b: Bound<CentiBp>) -> Bound<CentiBp> {
     match (a, b) {
         (Bound::Finite(x), Bound::Finite(y)) => {
+            // The guard gives Aeneas the overflow bound directly, without a
+            // separate specification for `u64::saturating_add`.
             let sum = if x.0 <= u64::MAX - y.0 {
                 x.0 + y.0
             } else {
@@ -95,10 +93,17 @@ pub struct Cursor {
     event_leaf: usize,
 }
 
+// Inlining this scan in `validate` gives Aeneas an unsupported break to
+// the outer loop. Indexing avoids an iterator model for `windows(2)`.
 fn strictly_increasing(steps: &[AdjustmentStep], start: usize, end: usize) -> bool {
-    steps[start..end]
-        .windows(2)
-        .all(|w| w[0].from.0 < w[1].from.0)
+    let mut j = start + 1;
+    while j < end {
+        if steps[j - 1].from.0 >= steps[j].from.0 {
+            return false;
+        }
+        j += 1;
+    }
+    true
 }
 
 fn validate(
@@ -109,14 +114,16 @@ fn validate(
     if occurrences.len() > heap.len() {
         return Err(PublishError::CursorCapacity);
     }
-
+    // Explicit indices give Aeneas the consumed prefix and adjacent-pair
+    // bounds without models for `iter().enumerate()` and `windows(2)`.
     let mut start = 0;
-    for (i, record) in occurrences.iter().enumerate() {
-        let count = record.step_count.get();
-        if count > steps.len() - start {
+    let mut i = 0;
+    while i < occurrences.len() {
+        let record = occurrences[i];
+        if record.step_count == 0 || record.step_count > steps.len() - start {
             return Err(PublishError::InvalidSteps);
         }
-        let end = start + count;
+        let end = start + record.step_count;
         if steps[start].from.0 != 0 {
             return Err(PublishError::InvalidSteps);
         }
@@ -132,6 +139,7 @@ fn validate(
             event_leaf: 0,
         };
         start = end;
+        i += 1;
     }
     if start != steps.len() {
         return Err(PublishError::InvalidSteps);
@@ -140,30 +148,40 @@ fn validate(
 }
 
 fn identical(occurrences: &[Occurrence], steps: &[AdjustmentStep], a: Cursor, b: Cursor) -> bool {
-    let record_a = occurrences[a.record];
-    let record_b = occurrences[b.record];
-    if record_a.id != record_b.id
-        || record_a.kind != record_b.kind
-        || record_a.catalyst != record_b.catalyst
-        || record_a.step_count != record_b.step_count
-    {
+    let record = occurrences[a.record];
+    if record != occurrences[b.record] {
         return false;
     }
-    let count = record_a.step_count.get();
-    steps[a.next..a.next + count] == steps[b.next..b.next + count]
+    // Compare validated ranges by index instead of requiring an Aeneas
+    // specification for equality of dynamically sized subslices.
+    let mut i = 0;
+    while i < record.step_count {
+        if steps[a.next + i] != steps[b.next + i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
+// Aeneas cannot extract an early return from a nested loop in `deduplicate`.
+// An indexed scan avoids an iterator model for `iter().all(...)`.
 fn replays_match(
     occurrences: &[Occurrence],
     steps: &[AdjustmentStep],
     heap: &[Cursor],
     first: Cursor,
-    start: usize,
+    mut i: usize,
     end: usize,
 ) -> bool {
-    heap[start..end]
-        .iter()
-        .all(|other| identical(occurrences, steps, first, *other))
+    while i < end {
+        let other = heap[i];
+        if !identical(occurrences, steps, first, other) {
+            return false;
+        }
+        i += 1;
+    }
+    true
 }
 
 fn deduplicate(
@@ -172,7 +190,7 @@ fn deduplicate(
     heap: &mut [Cursor],
 ) -> Result<usize, PublishError> {
     let len = occurrences.len();
-    heap::sort_by_key(heap, len);
+    heap::heap_sort(heap, len);
     let mut start = 0;
     let mut unique = 0;
     while start < len {
@@ -194,16 +212,19 @@ fn deduplicate(
 // top leaf n+start and a tree of end-start leaves at offset 2*(n+start).
 // These trees are disjoint and end at or before 4*n. Unused top leaves stay free.
 fn assign_leaves(heap: &mut [Cursor], n: usize) {
-    heap::sort_by_key(heap, n);
+    heap::heap_sort(heap, n);
     let mut start = 0;
     while start < n {
         let end = heap::key_end(heap, start, n);
-        let group_size = end - start;
-        for (offset, cursor) in heap[start..end].iter_mut().enumerate() {
+        let mut i = start;
+        while i < end {
+            let mut cursor = heap[i];
             cursor.catalyst_leaf = n + start;
-            cursor.event_leaf = group_size + offset;
+            cursor.event_leaf = (end - start) + (i - start);
             // Every first step starts at zero, so this is already a min-heap.
             cursor.key = 0;
+            heap[i] = cursor;
+            i += 1;
         }
         start = end;
     }
@@ -236,6 +257,8 @@ fn apply_at(
 ) -> usize {
     while pending > 0 {
         let mut cursor = heap[0];
+        // Aeneas cannot extract a compound `while` guard borrowing the
+        // mutable heap. Test the minimum after copying it instead.
         if cursor.key != now.0 {
             break;
         }
@@ -250,7 +273,7 @@ fn apply_at(
         } else {
             // Remove the cursor, not its leaf: the last adjustment persists.
             pending -= 1;
-            heap.swap(0, pending);
+            heap::swap(heap, 0, pending);
         }
         heap::sift_down(heap, pending, 0);
     }
@@ -272,7 +295,12 @@ fn publish_pass(
         return Err(PublishError::TreeCapacity);
     }
     assign_leaves(heap, n);
-    tree[..4 * n].fill(Overlay::FREE);
+    // Indexed writes avoid an Aeneas model for `tree[..4*n].fill(...)`.
+    let mut i = 0;
+    while i < 4 * n {
+        tree[i] = Overlay::FREE;
+        i += 1;
+    }
 
     let mut pending = n;
     let mut now = Millis(0);

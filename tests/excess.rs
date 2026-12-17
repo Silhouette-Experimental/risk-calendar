@@ -1,7 +1,5 @@
 //! Algebraic laws for `add_excess` and two-catalyst `publish` on `D_U = {0..=u64::MAX} ∪ {∞}`.
 
-use std::num::NonZeroUsize;
-
 use maker_risk::{Bound, CentiBp, Millis, Overlay, Segment};
 use risk_calendar::{
     AdjustmentStep, CatalystId, Cursor, KindId, Occurrence, OccurrenceId, add_excess, publish,
@@ -27,19 +25,18 @@ fn published_sum(a: Bound<CentiBp>, b: Bound<CentiBp>) -> Bound<CentiBp> {
         validity: Bound::Unbounded,
         excess_dist,
     });
-    let one = NonZeroUsize::new(1).unwrap();
     let occurrences = [
         Occurrence {
             id: OccurrenceId(1),
             kind: KindId(1),
             catalyst: CatalystId(1),
-            step_count: one,
+            step_count: 1,
         },
         Occurrence {
             id: OccurrenceId(2),
             kind: KindId(2),
             catalyst: CatalystId(2),
-            step_count: one,
+            step_count: 1,
         },
     ];
     let mut output = [Segment {

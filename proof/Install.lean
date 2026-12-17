@@ -3,7 +3,7 @@ import Compatibility
 import Report
 
 open Aeneas Aeneas.Std Result
-open maker_risk maker_risk.handoff BookProof HandoffProof
+open maker_risk maker_risk.schedule maker_risk.book maker_risk.risk_calendar maker_risk.risk_calendar.handoff BookProof HandoffProof
 open Risk.Operations
 
 namespace InstallProof

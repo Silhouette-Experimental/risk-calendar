@@ -3,7 +3,7 @@ import Install
 import Lifecycle
 
 open Aeneas Aeneas.Std Result
-open maker_risk maker_risk.calendar maker_risk.handoff
+open maker_risk maker_risk.schedule maker_risk.book maker_risk.risk_calendar maker_risk.risk_calendar.handoff
 open Bridge BookProof HandoffProof InstallProof
 open Risk.Operations
 
@@ -56,7 +56,7 @@ variable (d : CalendarInput.Data) (b : CentiBp) (heap : Slice Cursor)
 /-- Exact storage requirements suffice for both actual calls. Only the counted
 prefix is passed to the installer, irrespective of the initial scratch contents. -/
 theorem publish_install_exists {p : CalendarInput.Revision b.val} (hf : d.Flat)
-    (hp : Risk.Events.validate U64.max b.val d.events = some p)
+    (hp : RiskCalendar.Events.validate U64.max b.val d.events = some p)
     (hc : d.size ≤ heap.val.length) (ht : 4 * p.events.length ≤ tree.val.length)
     (ho : p.publish.length ≤ out.val.length)
     (h : Represents original x.book m) (hv : ValidSchedule x)
@@ -64,7 +64,7 @@ theorem publish_install_exists {p : CalendarInput.Revision b.val} (hf : d.Flat)
     (newer : ∀ rev s, x.installed = some (rev, s) → rev.val < r.revision.val) :
     ∃ (k : Std.Usize) (heap' : Slice Cursor) (tree' : Slice Overlay)
         (dest : Slice Segment) (t : Trajectory) (z : Maker N),
-      calendar.publish b d.occurrences d.steps heap tree out = ok (.Ok k, heap', tree', dest) ∧
+      risk_calendar.publish b d.occurrences d.steps heap tree out = ok (.Ok k, heap', tree', dest) ∧
       t.val = dest.val.take k.val ∧ Schedule.toTraj t = p.aggregate ∧
       Maker.install x now { r with segments := t } = ok (.Installed, z) := by
   obtain ⟨k, heap', tree', dest, pub, _, _, correct⟩ :=
@@ -79,13 +79,13 @@ interval. E3 applies to each original occurrence, including identical replays,
 using the ledger just before the successful handoff. -/
 theorem publish_install_handoff {k : Std.Usize} {heap' : Slice Cursor}
     {tree' : Slice Overlay} {dest : Slice Segment}
-    (pub : calendar.publish b d.occurrences d.steps heap tree out =
+    (pub : risk_calendar.publish b d.occurrences d.steps heap tree out =
       ok (.Ok k, heap', tree', dest))
     (hslice : r.segments.val = dest.val.take k.val)
     (h : Represents x.windows.buf.val x.book m) (hv : ValidSchedule x)
     (ins : Maker.install x now r = ok (.Installed, y)) :
     d.Flat ∧ ∃ p : CalendarInput.Revision b.val,
-      Risk.Events.validate U64.max b.val d.events = some p ∧
+      RiskCalendar.Events.validate U64.max b.val d.events = some p ∧
       r.segments.val.map Calendar.decode = p.publish ∧
       y.installed = some (r.revision, source r) ∧
       (Schedule.toSource (source r)).f = p.aggregate ∧
@@ -99,7 +99,7 @@ theorem publish_install_handoff {k : Std.Usize} {heap' : Slice Cursor}
         Maker.handoff z t act = ok (.Ok (some id), w) →
         Risk.AdmAt p.aggregate t.val z.windows.ahead.val z.windows.buf.val
           (toState z.book.ledger) (toCommit c) ∧
-        ∀ e ∈ d.events, Risk.AdmAt (Risk.Events.solo U64.max b.val e.traj)
+        ∀ e ∈ d.events, Risk.AdmAt (RiskCalendar.Events.solo U64.max b.val e.traj)
           t.val z.windows.ahead.val z.windows.buf.val (toState z.book.ledger) (toCommit c) := by
   obtain ⟨hf, p, hp, correct⟩ := Calendar.publish_refines d b heap tree out pub
   obtain ⟨hs, he⟩ := correct.source (s := source r) hslice
@@ -132,7 +132,7 @@ theorem publish_install_handoff {k : Std.Usize} {heap' : Slice Cursor}
       (fun _ => toOverlay z.local) _ _ _ _ _).mp fits).1
   refine ⟨cal, ?_⟩
   intro e hm
-  apply p.published_admitted_solo ((Risk.Events.validate_mem hp e).mpr hm)
+  apply p.published_admitted_solo ((RiskCalendar.Events.validate_mem hp e).mpr hm)
   rw [p.publish_correct]
   exact cal
 

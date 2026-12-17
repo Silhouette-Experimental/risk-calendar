@@ -4,7 +4,7 @@ open Aeneas Aeneas.Std Result
 
 namespace CalendarHeap
 
-open risk_calendar_core risk_calendar_core.heap
+open maker_risk maker_risk.risk_calendar maker_risk.risk_calendar.heap
 
 /-- Heap comparisons use only the key; permutations preserve whole cursors. -/
 def KeyGE (a b : Cursor) : Prop := b.key.val ≤ a.key.val
@@ -140,8 +140,8 @@ end Swapped
 
 theorem swap_spec (heap : Slice Cursor) (i j : Std.Usize)
     (hi : i.val < heap.val.length) (hj : j.val < heap.val.length) :
-    risk_calendar_core.heap.swap heap i j ⦃ out => Swapped heap.val out.val i.val j.val ⦄ := by
-  unfold risk_calendar_core.heap.swap
+    risk_calendar.heap.swap heap i j ⦃ out => Swapped heap.val out.val i.val j.val ⦄ := by
+  unfold risk_calendar.heap.swap
   step as ⟨a, ha⟩
   step as ⟨b, hb⟩
   have ea : a = heap.val[i.val] := by subst ha; rfl

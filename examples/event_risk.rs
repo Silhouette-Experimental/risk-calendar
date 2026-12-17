@@ -3,11 +3,11 @@
 
 use maker_risk::Bound::{Finite, Unbounded};
 use maker_risk::MakerSide::{Buy, Sell};
-use maker_risk::book::{AdmitError, Book};
-use maker_risk::{Action, CentiBp, Kind, Lots, Millis, Overlay, Refusal, Segment, Step, Windows};
+use maker_risk::{
+    Action, AdmitError, Book, CentiBp, Kind, Lots, Millis, Overlay, Refusal, Segment, Step, Windows,
+};
 use risk_calendar::handoff::{Decision, Maker, Report};
 use risk_calendar::{self, AdjustmentStep, CatalystId, Cursor, KindId, Occurrence, OccurrenceId};
-use std::num::NonZeroUsize;
 
 const BASE: CentiBp = CentiBp(500);
 const EMPTY: Segment = Segment {
@@ -20,7 +20,7 @@ const fn occurrence(id: u64, kind: u64, catalyst: u64, step_count: usize) -> Occ
         id: OccurrenceId(id),
         kind: KindId(kind),
         catalyst: CatalystId(catalyst),
-        step_count: NonZeroUsize::new(step_count).unwrap(),
+        step_count,
     }
 }
 

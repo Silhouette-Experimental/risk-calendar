@@ -5,7 +5,7 @@ open Aeneas Aeneas.Std Result
 
 namespace CalendarTree
 
-open Bridge maker_risk
+open Bridge maker_risk maker_risk.schedule
 
 private theorem returns {α : Type} {m : Result α} {P : α → Prop}
     (h : m ⦃ x => P x ⦄) : ∃ x, m = ok x ∧ P x := by
@@ -23,21 +23,21 @@ theorem overlay_eq (a b : Overlay) : toOverlay a = toOverlay b ↔ a = b := by
   simp [toOverlay, bound_eq]
 
 /-- The distance field of an adjustment is an increase, not an absolute floor. -/
-def adjustment (s : calendar.AdjustmentStep) : Risk.Overlay :=
+def adjustment (s : risk_calendar.AdjustmentStep) : Risk.Overlay :=
   ⟨toBound s.band, toBound s.gross, toBound s.clip, toBound s.validity, toBound s.excess_dist⟩
 
-theorem adjustment_spec (s : calendar.AdjustmentStep) :
-    calendar.AdjustmentStep.adjustment s ⦃ o => toOverlay o = adjustment s ⦄ := by
-  unfold calendar.AdjustmentStep.adjustment
+theorem adjustment_spec (s : risk_calendar.AdjustmentStep) :
+    risk_calendar.AdjustmentStep.adjustment s ⦃ o => toOverlay o = adjustment s ⦄ := by
+  unfold risk_calendar.AdjustmentStep.adjustment
   apply (WP.spec_ok _).mpr
   rfl
 
 /-- Finite overflow saturates at the largest finite distance. Infinity is absorbing. -/
 theorem add_excess_spec (a b : Bound CentiBp) :
-    calendar.add_excess a b ⦃ d =>
+    risk_calendar.add_excess a b ⦃ d =>
       toBound d = RiskCalendar.Events.add U64.max (toBound a) (toBound b) ⦄ := by
   cases a <;> cases b <;>
-    simp only [calendar.add_excess, WP.spec_ok, toBound, RiskCalendar.Events.add]
+    simp only [risk_calendar.add_excess, WP.spec_ok, toBound, RiskCalendar.Events.add]
   rename_i x y
   have hmax : core.num.U64.MAX.val = U64.max := by
     rw [U64.max_eq]
@@ -53,7 +53,7 @@ theorem add_excess_spec (a b : Bound CentiBp) :
     simp only [WP.spec_ok, Nat.min_eq_left hover, hmax]
 
 theorem add_excess_iff (a b d : Bound CentiBp) :
-    calendar.add_excess a b = ok d ↔
+    risk_calendar.add_excess a b = ok d ↔
       toBound d = RiskCalendar.Events.add U64.max (toBound a) (toBound b) := by
   constructor
   · intro h
@@ -283,12 +283,12 @@ theorem path_bound {off i n len : Nat} (hs : off + 2 * n ≤ len) (hi : i < 2 * 
 
 private theorem update_body_spec (t : Slice Overlay) (off j : Std.Usize)
     (hb : off.val + 2 * (j.val / 2) + 1 < t.val.length) :
-    calendar.update_tree_loop.body off t j ⦃ flow => match flow with
+    risk_calendar.update_tree_loop.body off t j ⦃ flow => match flow with
       | .done u => u = t ∧ j.val ≤ 1
       | .cont (u, p) => 1 < j.val ∧ p.val = j.val / 2 ∧
           u.val.length = t.val.length ∧ view u = refresh off.val p.val (view t) ⦄ := by
   have hsize := (Slice.len t).hBounds
-  unfold calendar.update_tree_loop.body
+  unfold risk_calendar.update_tree_loop.body
   split
   · next hgt =>
     have hj : 1 < j.val := by scalar_tac
@@ -334,9 +334,9 @@ private theorem update_body_spec (t : Slice Overlay) (off j : Std.Usize)
 
 theorem update_tree_loop_spec (tree : Slice Overlay) (off node : Std.Usize)
     (hb : off.val + 2 * (node.val / 2) + 1 < tree.val.length) :
-    calendar.update_tree_loop tree off node ⦃ t =>
+    risk_calendar.update_tree_loop tree off node ⦃ t =>
       t.val.length = tree.val.length ∧ view t = rebuild off.val node.val (view tree) ⦄ := by
-  unfold calendar.update_tree_loop
+  unfold risk_calendar.update_tree_loop
   apply loop.spec_decr_nat
     (fun (z : Slice Overlay × Std.Usize) => z.2.val)
     (fun (z : Slice Overlay × Std.Usize) =>
@@ -372,13 +372,13 @@ theorem update_tree_loop_spec (tree : Slice Overlay) (off node : Std.Usize)
 /-- Exact update for arbitrary initial contents. No consistency hypothesis is needed. -/
 theorem update_tree_spec (tree : Slice Overlay) (off node : Std.Usize) (value : Overlay)
     (hb : off.val + 2 * (node.val / 2) + 1 < tree.val.length) :
-    calendar.update_tree tree off node value ⦃ r =>
+    risk_calendar.update_tree tree off node value ⦃ r =>
       r.2.val.length = tree.val.length ∧
       view r.2 = replace off.val node.val (view tree) (toOverlay value) ∧
       toOverlay r.1 = view r.2 (off.val + 1) ⦄ := by
   have hsize := (Slice.len tree).hBounds
   have hnode : off.val + node.val < tree.val.length := by omega
-  unfold calendar.update_tree
+  unfold risk_calendar.update_tree
   step as ⟨i, hi⟩
   have hiv : i.val = off.val + node.val := by scalar_tac
   step with write_spec tree i value (by omega) as ⟨s, hs, hv⟩
@@ -392,8 +392,8 @@ theorem update_tree_spec (tree : Slice Overlay) (off node : Std.Usize) (value : 
 
 theorem update_tree_total (tree : Slice Overlay) (off node : Std.Usize) (value : Overlay)
     (hb : off.val + 2 * (node.val / 2) + 1 < tree.val.length) :
-    ∃ r, calendar.update_tree tree off node value = ok r ∧
-      ∀ s, calendar.update_tree tree off node value = ok s → s = r := by
+    ∃ r, risk_calendar.update_tree tree off node value = ok r ∧
+      ∀ s, risk_calendar.update_tree tree off node value = ok s → s = r := by
   obtain ⟨r, hr, _⟩ := returns (update_tree_spec tree off node value hb)
   refine ⟨r, hr, ?_⟩
   intro s hs
@@ -425,7 +425,7 @@ theorem outside {t u : Slice Overlay} {off i n : Nat} {v : Risk.Overlay}
 theorem update_tree_root_spec (tree : Slice Overlay) (off node : Std.Usize) (value : Overlay)
     (n : Nat) (hs : off.val + 2 * n ≤ tree.val.length)
     (hi : n ≤ node.val) (hb : node.val < 2 * n) (ht : Consistent off.val n (view tree)) :
-    calendar.update_tree tree off node value ⦃ r =>
+    risk_calendar.update_tree tree off node value ⦃ r =>
       Consistent off.val n (view r.2) ∧
       toOverlay r.1 = foldTree off.val n
         (fun j => if j = node.val then toOverlay value else view tree (off.val + j)) 1 ⦄ := by

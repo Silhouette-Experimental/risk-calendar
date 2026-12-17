@@ -2,7 +2,7 @@ import Book
 import Schedule
 
 open Aeneas Aeneas.Std Result
-open maker_risk maker_risk.handoff Bridge BookProof
+open maker_risk maker_risk.schedule maker_risk.book maker_risk.risk_calendar maker_risk.risk_calendar.handoff Bridge BookProof
 open Risk.Operations
 
 namespace HandoffProof

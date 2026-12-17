@@ -5,7 +5,7 @@ open Aeneas Aeneas.Std Result
 
 namespace CalendarInput
 
-open maker_risk risk_calendar_core
+open maker_risk maker_risk.schedule maker_risk.risk_calendar maker_risk.risk_calendar.heap
 
 abbrev Event := RiskCalendar.Events.Event Nat Nat Nat
 abbrev Revision (base : Nat) := RiskCalendar.Events.Input Nat Nat Nat U64.max base
@@ -454,10 +454,10 @@ private theorem validate_loop_spec (d : Data) (heap : Slice Cursor)
 /-- Cursor capacity is checked before any input is read. All other validation
 failures are exactly failures of the flat-stream predicate. -/
 theorem validate_spec (d : Data) (heap : Slice Cursor) :
-    calendar.validate d.occurrences d.steps heap ⦃ r => Validation d heap r ⦄ := by
+    risk_calendar.validate d.occurrences d.steps heap ⦃ r => Validation d heap r ⦄ := by
   have ho : (Slice.len d.occurrences).val = d.size := by simp [Data.size]
   have hh : (Slice.len heap).val = heap.val.length := by simp
-  simp only [calendar.validate]
+  simp only [risk_calendar.validate]
   split
   · next h =>
     simp only [WP.spec_ok]
@@ -478,7 +478,7 @@ private theorem returns {α : Type} {m : Result α} {P : α → Prop}
 
 theorem validate_success (d : Data) (heap : Slice Cursor) (hf : d.Flat)
     (hc : d.size ≤ heap.val.length) :
-    ∃ h, calendar.validate d.occurrences d.steps heap = ok (.Ok (), h) ∧
+    ∃ h, risk_calendar.validate d.occurrences d.steps heap = ok (.Ok (), h) ∧
       h.val.length = heap.val.length ∧ d.Initial h.val := by
   obtain ⟨⟨r, h⟩, hr, hl, hv⟩ := returns (validate_spec d heap)
   cases r with
@@ -1113,9 +1113,9 @@ set_option maxHeartbeats 1000000 in
 Compaction writes only behind the next unread run. -/
 theorem deduplicate_loop_spec (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (len : Std.Usize) (hlen : len.val = d.size) (hf : d.Flat) (hi : ById d heap.val) :
-    calendar.deduplicate_loop d.occurrences d.steps heap len 0#usize 0#usize
+    risk_calendar.deduplicate_loop d.occurrences d.steps heap len 0#usize 0#usize
       ⦃ r => Deduplication d b heap r ⦄ := by
-  unfold calendar.deduplicate_loop
+  unfold risk_calendar.deduplicate_loop
   apply loop.spec_decr_nat
     (fun ((_, start, _) : Slice Cursor × Std.Usize × Std.Usize) => d.size - start.val)
     (fun ((s, start, u) : Slice Cursor × Std.Usize × Std.Usize) =>
@@ -1180,9 +1180,9 @@ theorem deduplicate_loop_spec (d : Data) (b : CentiBp) (heap : Slice Cursor)
 occurrence or selects exactly the events accepted by model validation. -/
 theorem deduplicate_spec (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (hf : d.Flat) (hi : d.Initial heap.val) (hb : d.size ≤ heap.val.length) :
-    calendar.deduplicate d.occurrences d.steps heap ⦃ r => Deduplication d b heap r ⦄ := by
+    risk_calendar.deduplicate d.occurrences d.steps heap ⦃ r => Deduplication d b heap r ⦄ := by
   have hn : (Slice.len d.occurrences).val = d.size := by simp [Data.size]
-  simp only [calendar.deduplicate]
+  simp only [risk_calendar.deduplicate]
   step with sort_ids_spec d heap hi hb as ⟨s, hl, hs⟩
   refine WP.spec_mono (deduplicate_loop_spec d b s (Slice.len d.occurrences) hn hf hs) ?_
   rintro r ⟨hl', h⟩
@@ -1192,7 +1192,7 @@ theorem deduplicate_success (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (hf : d.Flat) (hi : d.Initial heap.val) (hb : d.size ≤ heap.val.length)
     {p : Revision b.val} (hp : RiskCalendar.Events.validate U64.max b.val d.events = some p) :
     ∃ (n : Std.Usize) (s : Slice Cursor),
-      calendar.deduplicate d.occurrences d.steps heap = ok (.Ok n, s) ∧
+      risk_calendar.deduplicate d.occurrences d.steps heap = ok (.Ok n, s) ∧
       s.val.length = heap.val.length ∧ n.val ≤ d.size ∧ Normalized d p s.val n.val := by
   obtain ⟨⟨r, s⟩, hr, hl, h⟩ := returns (deduplicate_spec d b heap hf hi hb)
   cases r with
@@ -1424,9 +1424,9 @@ theorem prepare_success (d : Data) (b : CentiBp) (heap : Slice Cursor) (tree : S
     (hp : RiskCalendar.Events.validate U64.max b.val d.events = some p)
     (hc : d.size ≤ heap.val.length) (ht : 4 * p.events.length ≤ tree.val.length) :
     ∃ (h₁ : Slice Cursor) (n : Std.Usize) (h₂ out : Slice Cursor),
-      calendar.validate d.occurrences d.steps heap = ok (.Ok (), h₁) ∧
-      calendar.deduplicate d.occurrences d.steps h₁ = ok (.Ok n, h₂) ∧
-      calendar.assign_leaves h₂ n = ok out ∧
+      risk_calendar.validate d.occurrences d.steps heap = ok (.Ok (), h₁) ∧
+      risk_calendar.deduplicate d.occurrences d.steps h₁ = ok (.Ok n, h₂) ∧
+      risk_calendar.assign_leaves h₂ n = ok out ∧
       n.val = p.events.length ∧ n.val ≤ d.size ∧ 4 * n.val ≤ tree.val.length ∧
       out.val.length = heap.val.length ∧ Layout d p out.val n.val := by
   obtain ⟨h₁, hv, hl₁, hi⟩ := validate_success d heap hf hc

@@ -5,7 +5,7 @@ open Aeneas Aeneas.Std Result
 
 namespace CalendarSweep
 
-open maker_risk risk_calendar_core CalendarInput CalendarTree
+open maker_risk maker_risk.schedule maker_risk.risk_calendar maker_risk.risk_calendar.heap CalendarInput CalendarTree
 
 /-! The layout is immutable. Heap positions change during the sweep, but the
 pair of assigned leaves continues to identify the original layout row. -/
@@ -741,9 +741,9 @@ structure Cleared (tree out : Slice Overlay) (n : Nat) : Prop where
 
 theorem clear_spec (tree : Slice Overlay) (n : Std.Usize)
     (ht : 4 * n.val ≤ tree.val.length) :
-    calendar.publish_pass_loop0 tree n 0#usize ⦃ out => Cleared tree out n.val ⦄ := by
+    risk_calendar.publish_pass_loop0 tree n 0#usize ⦃ out => Cleared tree out n.val ⦄ := by
   have hsize := (Slice.len tree).hBounds
-  unfold calendar.publish_pass_loop0
+  unfold risk_calendar.publish_pass_loop0
   apply loop.spec_decr_nat
     (fun ((_, j) : Slice Overlay × Std.Usize) => 4 * n.val - j.val)
     (fun ((a, j) : Slice Overlay × Std.Usize) =>
@@ -753,7 +753,7 @@ theorem clear_spec (tree : Slice Overlay) (n : Std.Usize)
   · rintro ⟨a, j⟩ ⟨hlen, hj, free, rest⟩
     change a.val.length = tree.val.length at hlen
     change j.val ≤ 4 * n.val at hj
-    simp only [calendar.publish_pass_loop0.body]
+    simp only [risk_calendar.publish_pass_loop0.body]
     step as ⟨stop, hs⟩
     have es : stop.val = 4 * n.val := by scalar_tac
     split
@@ -790,7 +790,7 @@ theorem clear_spec (tree : Slice Overlay) (n : Std.Usize)
 theorem setup_spec (d : Data) (hf : d.Flat) (p : Revision base)
     (heap : Slice Cursor) (tree : Slice Overlay) (n : Std.Usize)
     (lay : Layout d p heap.val n.val) (ht : 4 * n.val ≤ tree.val.length) :
-    calendar.publish_pass_loop0 tree n 0#usize ⦃ out =>
+    risk_calendar.publish_pass_loop0 tree n 0#usize ⦃ out =>
       Cleared tree out n.val ∧ Sweep d heap.val n.val 0 0 heap out n.val ⦄ := by
   refine WP.spec_mono (clear_spec tree n ht) ?_
   intro out h
@@ -872,7 +872,7 @@ private theorem move_spec (lay : Layout d p xs n) (hf : d.Flat)
        ok (s, q)
      else do
        let q' ← q - 1#usize
-       let s ← calendar.swap heap 0#usize q'
+       let s ← risk_calendar.heap.swap heap 0#usize q'
        ok (s, q')) ⦃ z =>
       z.1.val.length = heap.val.length ∧ z.2.val ≤ q.val ∧
       CalendarHeap.HeapFrom z.1.val z.2.val 1 ∧
@@ -962,8 +962,8 @@ theorem update_pair_spec (lay : Layout d p xs n) (tree : Slice Overlay)
     (ct : c.catalyst_leaf.val = topSlot xs i) (ce : c.event_leaf.val = eventSlot xs i)
     (off : Std.Usize) (eo : off.val = 2 * c.catalyst_leaf.val) (o : Overlay) :
     (do
-      let (cluster, tree₁) ← calendar.update_tree tree off c.event_leaf o
-      let (_, tree₂) ← calendar.update_tree tree₁ 0#usize c.catalyst_leaf cluster
+      let (cluster, tree₁) ← risk_calendar.update_tree tree off c.event_leaf o
+      let (_, tree₂) ← risk_calendar.update_tree tree₁ 0#usize c.catalyst_leaf cluster
       ok tree₂) ⦃ out =>
       out.val.length = tree.val.length ∧
       Forest d xs n (view out) (put v i (Bridge.toOverlay o)) ∧
@@ -999,9 +999,9 @@ theorem apply_at_loop_spec (d : Data) (hf : d.Flat) (p : Revision base)
     (xs : List Cursor) (n : Nat) (lay : Layout d p xs n)
     (initial : Slice Cursor) (original : Slice Overlay) (pending : Std.Usize) (now : Millis)
     (start : Sweep d xs n now.val now.val initial original pending.val) :
-    calendar.apply_at_loop d.steps initial original pending now ⦃ r =>
+    risk_calendar.apply_at_loop d.steps initial original pending now ⦃ r =>
       Drained d xs n now.val initial original pending.val r.2.1 r.2.2 r.1.val ⦄ := by
-  unfold calendar.apply_at_loop
+  unfold risk_calendar.apply_at_loop
   apply loop.spec_decr_nat
     (fun ((h, _, q, _) : Slice Cursor × Slice Overlay × Std.Usize × Millis) => work h q.val)
     (fun ((h, a, q, t) : Slice Cursor × Slice Overlay × Std.Usize × Millis) =>
@@ -1014,7 +1014,7 @@ theorem apply_at_loop_spec (d : Data) (hf : d.Flat) (p : Revision base)
     have hb := sw.bound
     have ht := sw.capacity
     have hsize := (Slice.len tree).hBounds
-    simp only [calendar.apply_at_loop.body]
+    simp only [risk_calendar.apply_at_loop.body]
     split
     · next hpos =>
       have hq : 0 < q.val := by scalar_tac
@@ -1283,9 +1283,9 @@ theorem apply_at_spec (d : Data) (hf : d.Flat) (p : Revision base)
     (xs : List Cursor) (n : Nat) (lay : Layout d p xs n)
     (heap : Slice Cursor) (tree : Slice Overlay) (pending : Std.Usize) (now : Millis)
     (start : Sweep d xs n now.val now.val heap tree pending.val) :
-    calendar.apply_at d.steps heap tree pending now ⦃ r =>
+    risk_calendar.apply_at d.steps heap tree pending now ⦃ r =>
       Applied d p xs n now.val heap tree pending.val r ⦄ := by
-  unfold calendar.apply_at
+  unfold risk_calendar.apply_at
   refine WP.spec_mono (apply_at_loop_spec d hf p xs n lay heap tree pending now start) ?_
   intro r hr
   obtain ⟨leaves, clusters, aggregate⟩ := hr.sweep.resolved lay hf
@@ -1316,7 +1316,7 @@ theorem read_root_spec (tree : Slice Overlay) (n : Std.Usize)
 /-- The extracted base-floor addition converts the root's excess distance
 to the absolute floor without changing any cap. -/
 theorem add_base_spec (b : CentiBp) (o : Overlay) :
-    calendar.add_excess (.Finite b) o.distance ⦃ x =>
+    risk_calendar.add_excess (.Finite b) o.distance ⦃ x =>
       Bridge.toOverlay { o with distance := x } = withBase b.val (Bridge.toOverlay o) ⦄ := by
   refine WP.spec_mono (add_excess_spec (.Finite b) o.distance) ?_
   intro x hx
@@ -1335,7 +1335,7 @@ theorem Applied.sample_spec {b : CentiBp} {p : Revision b.val} {n : Std.Usize}
     (h : Applied d p xs n.val t heap tree q r) :
     (do
       let o ← if n = 0#usize then ok Overlay.FREE else Slice.index_usize r.2.2 1#usize
-      let x ← calendar.add_excess (.Finite b) o.distance
+      let x ← risk_calendar.add_excess (.Finite b) o.distance
       ok { o with distance := x }) ⦃ o => Bridge.toOverlay o = p.aggregate t ⦄ := by
   refine WP.spec_bind (read_root_spec r.2.2 n h.drained.sweep.capacity) ?_
   intro o ho
