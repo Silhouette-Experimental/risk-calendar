@@ -1,7 +1,7 @@
 import Schedule
 
 open Aeneas Aeneas.Std Result
-open maker_risk Bridge Schedule
+open maker_risk maker_risk.schedule maker_risk.risk_calendar Bridge Schedule
 
 namespace ReportProof
 
@@ -318,7 +318,7 @@ theorem same_report_spec (a b : Source) (ha : ValidSegs a.trajectory.val)
     handoff.same_report a b ⦃ r => r = true ↔ toSource a = toSource b ⦄ := by
   have millis_ne (x y : Millis) :=
     ne_spec Millis.Insts.CoreCmpPartialEqMillis x y (millis_eq x y)
-  simp only [handoff.same_report, toSource_eq_iff]
+  simp only [handoff.same_report, schedule.Trajectory.segments, bind_ok, toSource_eq_iff]
   refine ne_and (millis_ne a.published_at b.published_at) ?_
   refine ne_and (millis_ne a.lease b.lease) ?_
   refine ne_and (millis_ne a.horizon b.horizon) ?_

@@ -5,7 +5,7 @@ open Aeneas Aeneas.Std Result
 
 namespace Calendar
 
-open maker_risk risk_calendar_core CalendarInput CalendarSweep
+open maker_risk maker_risk.schedule maker_risk.risk_calendar CalendarInput CalendarSweep
 
 abbrev Points := RiskCalendar.Events.Schedule
 abbrev Status := core.result.Result Std.Usize PublishError
@@ -343,11 +343,11 @@ private theorem body_spec (b : CentiBp) (p : Revision b.val) (n : Std.Usize)
     (hf : d.Flat) (lay : Layout d p xs n.val) (pending : Std.Usize) (now : Millis)
     (prev : Overlay) (w : Std.Usize)
     (inv : Invariant d p xs n.val cap initial write (heap, tree, out, pending, now, prev, w)) :
-    calendar.publish_pass_loop1.body b d.steps write n heap tree out pending now prev w
+    risk_calendar.publish_pass_loop1.body b d.steps write n heap tree out pending now prev w
       ⦃ f => Iteration d p xs n.val cap initial write now.val f ⦄ := by
   unfold Invariant at inv
   obtain ⟨hh, ht, sw, ts, ys, cuts, buf, eq⟩ := inv
-  simp only [calendar.publish_pass_loop1.body]
+  simp only [risk_calendar.publish_pass_loop1.body]
   refine WP.spec_bind (apply_at_spec d hf p xs n.val lay heap tree pending now sw) ?_
   rintro ⟨q', heap', tree'⟩ app
   refine WP.spec_bind (read_root_spec tree' n app.drained.sweep.capacity) ?_
@@ -387,9 +387,9 @@ theorem publish_pass_loop1_spec (d : Data) (b : CentiBp) (p : Revision b.val)
     (heap : Slice Cursor) (tree : Slice Overlay) (out : Slice Segment) (write : Bool)
     (n : Std.Usize) (hf : d.Flat) (lay : Layout d p heap.val n.val)
     (sw : Sweep d heap.val n.val 0 0 heap tree n.val) :
-    calendar.publish_pass_loop1 b d.steps heap tree out write n n 0#u64 Overlay.FREE 0#usize
+    risk_calendar.publish_pass_loop1 b d.steps heap tree out write n n 0#u64 Overlay.FREE 0#usize
       ⦃ r => LoopResult p heap.val.length tree.val.length out write r ⦄ := by
-  unfold calendar.publish_pass_loop1
+  unfold risk_calendar.publish_pass_loop1
   apply loop.spec_decr_nat fuel (Invariant d p heap.val n.val tree.val.length out write)
   · rintro ⟨h, a, dest, q, t, prev, w⟩ inv
     refine WP.spec_mono (body_spec b p n hf lay q t prev w inv) ?_
@@ -484,9 +484,9 @@ set_option maxHeartbeats 1000000 in
 number of distinct occurrences, not the number of input records. -/
 theorem publish_pass_spec (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (tree : Slice Overlay) (out : Slice Segment) (write : Bool) :
-    calendar.publish_pass b d.occurrences d.steps heap tree out write ⦃ r =>
+    risk_calendar.publish_pass b d.occurrences d.steps heap tree out write ⦃ r =>
       Pass d b heap.val.length tree.val.length out write r ⦄ := by
-  unfold calendar.publish_pass
+  unfold risk_calendar.publish_pass
   refine WP.spec_bind (validate_spec d heap) ?_
   rintro ⟨v, h₁⟩ hv
   dsimp only
@@ -659,7 +659,7 @@ theorem Pass.success (h : Pass d b hc tc initial write r) {k : Std.Usize}
     exact ⟨p, hp, ho⟩
 
 /-- An error is atomic in a counting pass. In a direct pass the only possible
-shortage is a zero-length buffer for the empty calendar. -/
+shortage is a zero-length buffer for the empty risk_calendar. -/
 private theorem Pass.failure (h : Pass d b hc tc initial write r) {e : PublishError}
     (hr : r.1 = .Err e)
     (safe : write = false ∨ ∀ p, plan d b hc tc = .Ok p →
@@ -690,9 +690,9 @@ private theorem Pass.public (h : Pass d b hc tc initial true r)
 Both passes accept arbitrary scratch contents and preserve scratch lengths. -/
 theorem publish_spec (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (tree : Slice Overlay) (out : Slice Segment) :
-    calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
+    risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
       Published d b heap.val.length tree.val.length out z ⦄ := by
-  dsimp only [calendar.publish]
+  dsimp only [risk_calendar.publish]
   split
   · next small =>
     refine WP.spec_bind (publish_pass_spec d b heap tree out false) ?_
@@ -750,7 +750,7 @@ private theorem failure_unique {oc : Nat} {e f : PublishError}
 theorem publish_failure (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (tree : Slice Overlay) (out : Slice Segment) (e : PublishError)
     (bad : Failure d b heap.val.length tree.val.length out.val.length e) :
-    calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
+    risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
       z.1 = .Err e ∧ z.2.2.2 = out ⦄ := by
   refine WP.spec_mono (publish_spec d b heap tree out) ?_
   intro z h
@@ -772,7 +772,7 @@ theorem publish_failure (d : Data) (b : CentiBp) (heap : Slice Cursor)
 theorem publish_invalid (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (tree : Slice Overlay) (out : Slice Segment) (hc : d.size ≤ heap.val.length)
     (bad : ¬ d.Flat) :
-    calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
+    risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
       z.1 = .Err .InvalidSteps ∧ z.2.2.2 = out ⦄ := by
   apply publish_failure
   left
@@ -781,7 +781,7 @@ theorem publish_invalid (d : Data) (b : CentiBp) (heap : Slice Cursor)
 theorem publish_conflict (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (tree : Slice Overlay) (out : Slice Segment) (hc : d.size ≤ heap.val.length)
     (hf : d.Flat) (bad : d.Conflict) :
-    calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
+    risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
       z.1 = .Err .ConflictingOccurrence ∧ z.2.2.2 = out ⦄ := by
   apply publish_failure
   left
@@ -790,7 +790,7 @@ theorem publish_conflict (d : Data) (b : CentiBp) (heap : Slice Cursor)
 
 theorem publish_cursor_capacity (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (tree : Slice Overlay) (out : Slice Segment) (short : heap.val.length < d.size) :
-    calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
+    risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
       z.1 = .Err .CursorCapacity ∧ z.2.2.2 = out ⦄ := by
   apply publish_failure
   left
@@ -800,7 +800,7 @@ theorem publish_tree_capacity (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (tree : Slice Overlay) (out : Slice Segment) {p : Revision b.val}
     (hf : d.Flat) (hp : RiskCalendar.Events.validate U64.max b.val d.events = some p)
     (hc : d.size ≤ heap.val.length) (short : tree.val.length < 4 * p.events.length) :
-    calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
+    risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
       z.1 = .Err .TreeCapacity ∧ z.2.2.2 = out ⦄ := by
   apply publish_failure
   left
@@ -812,7 +812,7 @@ theorem publish_output_capacity (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (hf : d.Flat) (hp : RiskCalendar.Events.validate U64.max b.val d.events = some p)
     (hc : d.size ≤ heap.val.length) (ht : 4 * p.events.length ≤ tree.val.length)
     (short : out.val.length < p.publish.length) :
-    calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
+    risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
       z.1 = .Err .OutputCapacity ∧ z.2.2.2 = out ⦄ :=
   publish_failure d b heap tree out _ (.inr ⟨p, plan_ok hc hf hp ht, rfl, short⟩)
 
@@ -946,7 +946,7 @@ theorem publish_success_spec (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (hf : d.Flat) (hp : RiskCalendar.Events.validate U64.max b.val d.events = some p)
     (hc : d.size ≤ heap.val.length) (ht : 4 * p.events.length ≤ tree.val.length)
     (ho : p.publish.length ≤ out.val.length) :
-    calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
+    risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
       z.2.1.val.length = heap.val.length ∧ z.2.2.1.val.length = tree.val.length ∧
       ∃ k, z.1 = .Ok k ∧ Correct p out z.2.2.2 k ⦄ := by
   have good := plan_ok hc hf hp ht
@@ -974,7 +974,7 @@ theorem publish_success (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (hc : d.size ≤ heap.val.length) (ht : 4 * p.events.length ≤ tree.val.length)
     (ho : p.publish.length ≤ out.val.length) :
     ∃ (k : Std.Usize) (heap' : Slice Cursor) (tree' : Slice Overlay) (out' : Slice Segment),
-      calendar.publish b d.occurrences d.steps heap tree out = ok (.Ok k, heap', tree', out') ∧
+      risk_calendar.publish b d.occurrences d.steps heap tree out = ok (.Ok k, heap', tree', out') ∧
       heap'.val.length = heap.val.length ∧ tree'.val.length = tree.val.length ∧
       Correct p out out' k := by
   obtain ⟨⟨status, h, a, dest⟩, hr, hh, ha, k, hk, correct⟩ :=
@@ -988,7 +988,7 @@ without assuming input validity or any workspace bounds. -/
 theorem publish_refines (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (tree : Slice Overlay) (out : Slice Segment) {k : Std.Usize}
     {heap' : Slice Cursor} {tree' : Slice Overlay} {out' : Slice Segment}
-    (hr : calendar.publish b d.occurrences d.steps heap tree out =
+    (hr : risk_calendar.publish b d.occurrences d.steps heap tree out =
       ok (.Ok k, heap', tree', out')) :
     d.Flat ∧ ∃ p : Revision b.val, RiskCalendar.Events.validate U64.max b.val d.events = some p ∧
       Correct p out out' k := by
@@ -1001,7 +1001,7 @@ theorem publish_refines (d : Data) (b : CentiBp) (heap : Slice Cursor)
 theorem publish_empty (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (tree : Slice Overlay) (out : Slice Segment) (hn : d.size = 0)
     (hs : d.steps.val.length = 0) :
-    calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
+    risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
       if out.val.length = 0 then z.1 = .Err .OutputCapacity ∧ z.2.2.2 = out
       else ∃ k, z.1 = .Ok k ∧ k.val = 1 ∧
         (z.2.2.2.val.take k.val).map decode = [(0, seed b.val)] ∧

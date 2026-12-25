@@ -2,7 +2,7 @@ import Book
 import Schedule
 
 open Aeneas Aeneas.Std Result ControlFlow
-open maker_risk maker_risk.book maker_risk.handoff
+open maker_risk maker_risk.schedule maker_risk.book maker_risk.risk_calendar.handoff
 open Bridge BookProof Schedule
 
 namespace Compatibility
@@ -683,7 +683,7 @@ private theorem scan_body (h : Represents original b m) (loc : Overlay)
     ∃ good : Bool,
       (good = true ↔ Point m (effective s loc now.val) bandEnd.val last.val t.val) ∧
       compatibility_loop.body b loc s.trajectory s.published_at s.lease s.horizon
-        s.stale now last bandEnd stop hi lo cut i t Mode.Normal =
+        s.stale now last bandEnd stop hi lo cut s.trajectory i t Mode.Normal =
         if good then advance s.trajectory stop cut i t
         else ok (cont (i, stop, Mode.Restricted)) := by
   let seg := s.trajectory.val[i.val]'hs.bound
@@ -698,7 +698,7 @@ private theorem scan_body (h : Represents original b m) (loc : Overlay)
   obtain ⟨first, e1, h1⟩ := bandTest_spec limits hi lo t bandEnd hf hhi hlo
   obtain ⟨good, e2, h2⟩ := termsTest_spec h limits t last first
   have body : compatibility_loop.body b loc s.trajectory s.published_at s.lease s.horizon
-      s.stale now last bandEnd stop hi lo cut i t Mode.Normal =
+      s.stale now last bandEnd stop hi lo cut s.trajectory i t Mode.Normal =
       (do
         let (limits1, fits1) ← bandTest limits hi lo t bandEnd
         let fits2 ← termsTest b limits1 t last fits1
@@ -720,7 +720,7 @@ private theorem scan_loop_spec (h : Represents original b m) (loc : Overlay)
     (hhi : hi.val = m.book.state.hi) (hlo : lo.val = m.book.state.lo)
     (hi0 : InSegment s.trajectory now.val i.val) :
     compatibility_loop b loc s.trajectory s.published_at s.lease s.horizon s.stale
-      now last bandEnd stop hi lo cut i start Mode.Normal ⦃ mode =>
+      now last bandEnd stop hi lo cut s.trajectory i start Mode.Normal ⦃ mode =>
       (mode = .Normal ∧ ∀ τ, now.val ≤ τ →
         Point m (effective s loc now.val) bandEnd.val last.val τ) ∨
       (mode = .Restricted ∧ ¬ ∀ τ, now.val ≤ τ →
@@ -864,7 +864,7 @@ theorem compatibility_spec (h : Represents original b m) (loc : Overlay)
     obtain ⟨live, elive, hlive⟩ := returns (lease_live_spec s now)
     obtain ⟨cut, ec, hc⟩ := cut_value s now live hlive
     obtain ⟨i, ei, hi0⟩ := returns (predecessor_spec s.trajectory hv now)
-    simp only [eb, es, Book.impl.ledger, ehi, elo, elive, ec, ei, bind_ok]
+    simp only [eb, es, Book.impl.ledger, ehi, elo, elive, ec, schedule.Trajectory.segments, ei, bind_ok]
     refine WP.spec_mono (scan_loop_spec h loc s hv now last bandEnd stop cut hi lo i
       (core.convert.num.FromU128U64.from now) (wide_val now) hband hlast hc hhi' hlo' hi0) ?_
     intro mode hm

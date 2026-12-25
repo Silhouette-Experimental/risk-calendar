@@ -4,14 +4,13 @@
 //! with transport handoff. A2 includes transport and settlement. The caller must
 //! suspend issues if the lifetime, state or clock guarantees are lost.
 
-use maker_risk::book::{AdmitError, Book, Id};
 use maker_risk::{
-    Action, Bound, Lots, Millis, Mismatch, Overlay, Segment, Source, Stamp, Step, Terms,
-    Trajectory, Windows,
+    Action, AdmitError, Book, Bound, Id, Lots, Millis, Mismatch, Overlay, Segment, Source, Stamp,
+    Step, Terms, Trajectory, Windows,
 };
 
 /// One complete report. Installation validates the borrowed schedule once.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct Report<'a> {
     pub revision: u64,
     pub segments: &'a [Segment],

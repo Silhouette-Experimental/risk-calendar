@@ -10,7 +10,7 @@ default = []
 handoff = []
 
 [dependencies]
-maker-risk = { git = "https://github.com/Silhouette-Experimental/risk-kernel.git", branch = "andreas/verified-book" }
+maker-risk = { git = "https://github.com/Silhouette-Experimental/risk-kernel.git", rev = "86c36ee39fa428a9c953f93ff6cfc0efa7b83480" }
 
 [[example]]
 name = "event_risk"

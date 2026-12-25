@@ -1,53 +1,60 @@
-//! Min-heap and run-grouping helpers for `Cursor`.
-//!
-//! The publisher uses the heap for three purposes:
-//! 1. sort cursors by occurrence ID for deduplication,
-//! 2. group cursors by catalyst ID for leaf assignment,
-//! 3. drive the time sweep by the next step start.
-//!
-//! Keeping these operations in their own module isolates the Aeneas-specific
-//! modeling from the rest of the publisher.
+//! Indexed min-heap and run-grouping helpers for `Cursor`.
 
-use crate::Cursor;
+use super::Cursor;
 
-/// Sift down starting at `parent` to restore the min-heap invariant on
-/// `heap[..len]` keyed by `Cursor::key`.
-pub fn sift_down(heap: &mut [Cursor], len: usize, mut parent: usize) {
+pub(crate) fn swap(heap: &mut [Cursor], i: usize, j: usize) {
+    // Two copies avoid a separate Aeneas model for `slice::swap`.
+    let a = heap[i];
+    let b = heap[j];
+    heap[i] = b;
+    heap[j] = a;
+}
+
+// `sort_unstable_by_key` and `BinaryHeap` would require library models in
+// Aeneas. The same indexed min-heap serves both sorts and the time sweep.
+pub(crate) fn sift_down(heap: &mut [Cursor], len: usize, mut parent: usize) {
     while parent < len / 2 {
         let mut child = 2 * parent + 1;
-        if child + 1 < len && heap[child + 1].key < heap[child].key {
-            child += 1;
+        if child + 1 < len {
+            let left = heap[child].key;
+            let right = heap[child + 1].key;
+            if right < left {
+                child += 1;
+            }
         }
-        if heap[parent].key <= heap[child].key {
+        let parent_key = heap[parent].key;
+        let child_key = heap[child].key;
+        if parent_key <= child_key {
             break;
         }
-        heap.swap(parent, child);
+        swap(heap, parent, child);
         parent = child;
     }
 }
 
-/// Sort `heap[..len]` in place by `Cursor::key` using heap-sort.
-pub fn sort_by_key(heap: &mut [Cursor], len: usize) {
+// Moving each minimum to the end puts equal keys together in descending order.
+pub(crate) fn heap_sort(heap: &mut [Cursor], mut len: usize) {
     let mut i = len / 2;
     while i > 0 {
         i -= 1;
         sift_down(heap, len, i);
     }
-    let mut remaining = len;
-    while remaining > 1 {
-        remaining -= 1;
-        heap.swap(0, remaining);
-        sift_down(heap, remaining, 0);
+    while len > 1 {
+        len -= 1;
+        swap(heap, 0, len);
+        sift_down(heap, len, 0);
     }
 }
 
-/// Return the first index after `start` whose key differs from `heap[start].key`.
-/// The slice must be sorted by key.
-pub fn key_end(heap: &[Cursor], start: usize, len: usize) -> usize {
+pub(crate) fn key_end(heap: &[Cursor], start: usize, len: usize) -> usize {
+    // Indexed runs avoid an Aeneas iterator model for `slice::chunk_by`.
     let key = heap[start].key;
-    heap[start..len]
-        .iter()
-        .position(|c| c.key != key)
-        .map(|offset| start + offset)
-        .unwrap_or(len)
+    let mut end = start + 1;
+    while end < len {
+        if heap[end].key != key {
+            break;
+        }
+        end += 1;
+    }
+    end
 }

@@ -1,6 +1,5 @@
 use maker_risk::MakerSide::Buy;
-use maker_risk::book::Book;
-use maker_risk::{Action, CentiBp, Kind, Lots, Millis, Overlay, Segment, Step, Windows};
+use maker_risk::{Action, Book, CentiBp, Kind, Lots, Millis, Overlay, Segment, Step, Windows};
 use risk_calendar::handoff::{Decision, Maker, Mode, Report};
 
 const HANDOFF: Millis = Millis(23_000);

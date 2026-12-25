@@ -1,20 +1,18 @@
 use maker_risk::Bound::{Finite, Unbounded};
 use maker_risk::MakerSide::{Buy, Sell};
-use maker_risk::book::{AdmitError, Book};
 use maker_risk::{
-    Action, Bound, CentiBp, Kind, Ledger, Lots, Millis, Mismatch, Overlay, Pending, Refusal,
-    Segment, Step, Windows,
+    Action, AdmitError, Book, Bound, CentiBp, Kind, Ledger, Lots, Millis, Mismatch, Overlay,
+    Pending, Refusal, Segment, Step, Windows,
 };
 use risk_calendar::handoff::{Decision, Maker, Mode, Report};
 use risk_calendar::{self, AdjustmentStep, CatalystId, Cursor, KindId, Occurrence, OccurrenceId};
-use std::num::NonZeroUsize;
 
 fn worked(opec_clip: Bound<Lots>) -> [Segment; 6] {
     let event = |id, catalyst, step_count| Occurrence {
         id: OccurrenceId(id),
         kind: KindId(id),
         catalyst: CatalystId(catalyst),
-        step_count: NonZeroUsize::new(step_count).unwrap(),
+        step_count,
     };
     let step = |ms, excess| AdjustmentStep {
         from: Millis(ms),

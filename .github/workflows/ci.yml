@@ -20,6 +20,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - run: scripts/check-pins.sh
       - name: Configure git for private kernel dependency
         run: git config --global url."https://x-access-token:${{ secrets.RISK_KERNEL_TOKEN }}@github.com/".insteadOf "https://github.com/"
       - run: rustup toolchain install 1.100.1 --profile minimal --component clippy,rustfmt && rustup default 1.100.1

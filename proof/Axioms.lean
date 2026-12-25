@@ -3,6 +3,12 @@ import CalendarTree
 import CalendarInput
 import CalendarSweep
 import Calendar
+import Report
+import Compatibility
+import Handoff
+import Install
+import Lifecycle
+import EndToEnd
 
 open Lean Elab Command
 
@@ -11,12 +17,32 @@ run_cmd do
   let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
   let external := #[`core.fmt.Formatter.debug_c_like_enum_write_str]
   let ours (m : Name) :=
-    [`RiskCalendar, `CalendarHeap, `CalendarTree, `CalendarInput, `CalendarSweep, `Calendar].any
+    [`Risk, `MakerRisk, `Bridge, `Admission, `Schedule, `Book, `RiskCalendar,
+     `CalendarHeap, `CalendarTree, `CalendarInput, `CalendarSweep, `Calendar,
+     `Report, `Compatibility, `Handoff, `Install, `Lifecycle, `EndToEnd].any
       (·.isPrefixOf m)
+  let anchors := #[
+    ``RiskCalendar.Events.Input.publish_correct,
+    ``RiskCalendar.Events.Input.publish_irredundant,
+    ``RiskCalendar.Events.Input.aggregate_mono,
+    ``RiskCalendar.Events.Input.published_admitted_solo,
+    ``Calendar.publish_success,
+    ``Calendar.publish_refines,
+    ``Calendar.publish_failure,
+    ``Compatibility.compatibility_spec,
+    ``InstallProof.install_spec,
+    ``HandoffProof.handoff_spec,
+    ``Lifecycle.trace_projects,
+    ``EndToEnd.publish_install_handoff,
+    ``EndToEnd.normal_trace_bounds
+  ]
   for imp in env.header.imports do
     unless imp.module == `Init || ours imp.module do
       throwError m!"axiom scan does not cover imported module {imp.module}"
   let mut bad : Array MessageData := #[]
+  for a in anchors do
+    for ax in ← collectAxioms a do
+      unless allowed.contains ax do bad := bad.push m!"anchor {a} depends on {ax}"
   let mut theorems : Nat := 0
   for (m, d) in env.header.moduleNames.zip env.header.moduleData do
     unless ours m do continue

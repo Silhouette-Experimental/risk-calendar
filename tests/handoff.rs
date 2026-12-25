@@ -1,9 +1,8 @@
 use maker_risk::Bound::Finite;
 use maker_risk::MakerSide::{Buy, Sell};
-use maker_risk::book::{AdmitError, Book};
 use maker_risk::{
-    Action, CentiBp, Kind, Lots, MakerSide, Millis, Mismatch, Overlay, Refusal, Segment, Stamp,
-    Step, Windows,
+    Action, AdmitError, Book, CentiBp, Kind, Lots, MakerSide, Millis, Mismatch, Overlay, Refusal,
+    Segment, Stamp, Step, Windows,
 };
 use risk_calendar::handoff::{Decision, Maker, Mode, Report};
 
