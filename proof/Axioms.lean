@@ -22,13 +22,14 @@ run_cmd do
      `Report, `Compatibility, `Handoff, `Install, `Lifecycle, `EndToEnd].any
       (·.isPrefixOf m)
   let anchors := #[
+    ``RiskCalendar.Events.Input.aggregate_eq,
     ``RiskCalendar.Events.Input.publish_correct,
     ``RiskCalendar.Events.Input.publish_irredundant,
     ``RiskCalendar.Events.Input.aggregate_mono,
     ``RiskCalendar.Events.Input.published_admitted_solo,
     ``Calendar.publish_success,
     ``Calendar.publish_refines,
-    ``Calendar.publish_failure,
+    ``Calendar.publish_error,
     ``Compatibility.compatibility_spec,
     ``InstallProof.install_spec,
     ``HandoffProof.handoff_spec,

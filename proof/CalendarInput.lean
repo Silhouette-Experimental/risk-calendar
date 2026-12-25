@@ -124,14 +124,6 @@ theorem row_length (d : Data) (i : Nat) :
     (d.row i).steps.length = (d.record i).step_count.val := by
   exact window_length _ _ _
 
-theorem offset_mono (d : Data) {i j : Nat} (h : i ≤ j) : d.offset i ≤ d.offset j := by
-  induction j with
-  | zero => rw [show i = 0 by omega]
-  | succ j ih =>
-    by_cases he : i = j + 1
-    · rw [he]
-    · rw [offset]; exact Nat.le_trans (ih (by omega)) (Nat.le_add_right _ _)
-
 theorem good_steps (d : Data) {i : Nat} (h : d.Good i) :
     RiskCalendar.Events.ValidSteps U64.max (d.row i).steps := by
   obtain ⟨hp, _, hz, ho⟩ := h
@@ -458,19 +450,6 @@ theorem validate_spec (d : Data) (heap : Slice Cursor) :
     rw [← ho, ← hh]
     scalar_tac
 
-theorem validate_success (d : Data) (heap : Slice Cursor) (hf : d.Flat)
-    (hc : d.size ≤ heap.val.length) :
-    ∃ h, risk_calendar.validate d.occurrences d.steps heap = ok (.Ok (), h) ∧
-      h.val.length = heap.val.length ∧ d.Initial h.val := by
-  obtain ⟨⟨r, h⟩, hr, hl, hv⟩ := returns (validate_spec d heap)
-  cases r with
-  | Ok u => cases u; exact ⟨h, hr, hl, hv.2.2⟩
-  | Err e =>
-    cases e with
-    | CursorCapacity => exact (Nat.not_lt_of_ge hc hv.1).elim
-    | InvalidSteps => exact (hv.2 hf).elim
-    | ConflictingOccurrence | TreeCapacity | OutputCapacity => exact False.elim hv
-
 /-! ## Exact equality of replays -/
 
 def SamePoints (s : Slice AdjustmentStep) (a b n : Nat) : Prop :=
@@ -515,26 +494,24 @@ theorem named_eq_iff (d : Data) {a b : Cursor} (ha : d.Refers a) (hb : d.Refers 
 
 theorem record_ne_spec (a b : Occurrence) :
     core.cmp.PartialEq.ne.trait_default Occurrence.Insts.CoreCmpPartialEqOccurrence a b
-      ⦃ r => r = true ↔ ¬ SameRecord a b ⦄ := by
-  apply ne_of_eq
-  change Occurrence.Insts.CoreCmpPartialEqOccurrence.eq a b = _
+      ⦃ r => r = false ↔ SameRecord a b ⦄ := by
+  apply ne_spec
   simp only [Occurrence.Insts.CoreCmpPartialEqOccurrence.eq,
     OccurrenceId.Insts.CoreCmpPartialEqOccurrenceId.eq,
     KindId.Insts.CoreCmpPartialEqKindId.eq,
     CatalystId.Insts.CoreCmpPartialEqCatalystId.eq, bind_ok, test_and]
-  simp [SameRecord, UScalar.eq_equiv]
+  simp [SameRecord, UScalar.eq_equiv, WP.spec_ok]
 
 theorem point_ne_spec (a b : AdjustmentStep) :
     core.cmp.PartialEq.ne.trait_default AdjustmentStep.Insts.CoreCmpPartialEqAdjustmentStep a b
-      ⦃ r => r = true ↔ toPoint a ≠ toPoint b ⦄ := by
-  apply ne_of_eq
-  change AdjustmentStep.Insts.CoreCmpPartialEqAdjustmentStep.eq a b = _
+      ⦃ r => r = false ↔ toPoint a = toPoint b ⦄ := by
+  apply ne_spec
   have hl := bound_test Lots.Insts.CoreCmpPartialEqLots (fun _ _ => rfl)
   have hm := bound_test Millis.Insts.CoreCmpPartialEqMillis (fun _ _ => rfl)
   have hd := bound_test CentiBp.Insts.CoreCmpPartialEqCentiBp (fun _ _ => rfl)
   simp only [AdjustmentStep.Insts.CoreCmpPartialEqAdjustmentStep.eq,
     Millis.Insts.CoreCmpPartialEqMillis.eq, hl, hm, hd, bind_ok, test_and]
-  simp [toPoint, CalendarTree.adjustment, UScalar.eq_equiv]
+  simp [toPoint, CalendarTree.adjustment, UScalar.eq_equiv, WP.spec_ok]
 
 set_option maxHeartbeats 1000000 in
 theorem identical_loop_spec (s : Slice AdjustmentStep) (a b : Std.Usize) (o : Occurrence)
@@ -563,10 +540,9 @@ theorem identical_loop_spec (s : Slice AdjustmentStep) (a b : Std.Usize) (o : Oc
       split
       · next hne =>
         simp only [WP.spec_ok]
-        exact ⟨(fun h => by cases h), fun h => (hv.mp hne (h _ hil)).elim⟩
+        exact ⟨(fun h => by cases h), fun h => by simp [hv.mpr (h _ hil)] at hne⟩
       · next he =>
-        have eq : point s (a.val + i.val) = point s (b.val + i.val) :=
-          Classical.byContradiction (fun hn => he (hv.mpr hn))
+        have eq : point s (a.val + i.val) = point s (b.val + i.val) := hv.mp (by simpa using he)
         step as ⟨i', hi'⟩
         have ei : i'.val = i.val + 1 := by scalar_tac
         refine ⟨by omega, ?_, by omega⟩
@@ -605,10 +581,9 @@ theorem identical_spec (d : Data) (hf : d.Flat) (a b : Cursor)
   · next hne =>
     simp only [WP.spec_ok]
     exact ⟨(fun h => by cases h),
-      fun h => (hv.mp hne ((named_eq_iff d ha hb).mp h).1).elim⟩
+      fun h => by simp [hv.mpr ((named_eq_iff d ha hb).mp h).1] at hne⟩
   · next he =>
-    have hm : SameRecord (d.record a.record.val) (d.record b.record.val) :=
-      Classical.byContradiction (fun hn => he (hv.mpr hn))
+    have hm : SameRecord (d.record a.record.val) (d.record b.record.val) := hv.mp (by simpa using he)
     have hc := hm.2.2.2
     refine WP.spec_mono (identical_loop_spec d.steps a.next b.next (d.record a.record.val)
       (by omega) (by omega)) ?_
@@ -989,10 +964,6 @@ theorem Normalized.count {d : Data} {base n : Nat} {p : Revision base} {xs : Lis
     (h : Normalized d p xs n) : n = p.events.length := by
   rw [← h.perm.length_eq, d.listing_length h.bound]
 
-theorem Normalized.ids_unique {d : Data} {base n : Nat} {p : Revision base} {xs : List Cursor}
-    (h : Normalized d p xs n) : ((d.listing xs n).map RiskCalendar.Events.Event.id).Nodup :=
-  (h.perm.map RiskCalendar.Events.Event.id).nodup_iff.mpr p.ids_unique
-
 theorem Compacted.finish {d : Data} {orig out : List Cursor} {n : Nat}
     (h : Compacted d orig out d.size n) (hi : ById d orig) (hb : n ≤ out.length)
     (hf : d.Flat) (b : CentiBp) :
@@ -1023,7 +994,7 @@ theorem Compacted.finish {d : Data} {orig out : List Cursor} {n : Nat}
     unfold Data.entry
     rw [cursor_eq hib, cursor_eq hjb, he]
   obtain ⟨p, hp⟩ := d.model_some b hf ha
-  refine ⟨p, hp, hb, h.keyed, perm_of_same hn p.nodup ?_⟩
+  refine ⟨p, hp, hb, h.keyed, (List.perm_ext_iff_of_nodup hn p.nodup).mpr ?_⟩
   intro e
   exact (cover e).trans (RiskCalendar.Events.validate_mem hp e).symm
 
@@ -1122,24 +1093,6 @@ theorem deduplicate_spec (d : Data) (b : CentiBp) (heap : Slice Cursor)
   refine WP.spec_mono (deduplicate_loop_spec d b s (Slice.len d.occurrences) hn hf hs) ?_
   rintro r ⟨hl', h⟩
   exact ⟨hl'.trans hl, h⟩
-
-theorem deduplicate_success (d : Data) (b : CentiBp) (heap : Slice Cursor)
-    (hf : d.Flat) (hi : d.Initial heap.val) (hb : d.size ≤ heap.val.length)
-    {p : Revision b.val} (hp : RiskCalendar.Events.validate U64.max b.val d.events = some p) :
-    ∃ (n : Std.Usize) (s : Slice Cursor),
-      risk_calendar.deduplicate d.occurrences d.steps heap = ok (.Ok n, s) ∧
-      s.val.length = heap.val.length ∧ n.val ≤ d.size ∧ Normalized d p s.val n.val := by
-  obtain ⟨⟨r, s⟩, hr, hl, h⟩ := returns (deduplicate_spec d b heap hf hi hb)
-  cases r with
-  | Ok n =>
-    obtain ⟨hc, q, hq, hn⟩ := h
-    have he : q = p := Option.some.inj (hq.symm.trans hp)
-    subst q
-    exact ⟨n, s, hr, hl, hc, hn⟩
-  | Err e =>
-    have he := h.2.2
-    rw [hp] at he
-    cases he
 
 /-! ## Catalyst leaf assignment -/
 
@@ -1359,12 +1312,6 @@ variable {d : Data} {base n : Nat} {p : Revision base} {xs : List Cursor}
 variable (h : Layout d p xs n)
 include h
 
-theorem count : n = p.events.length := by
-  rw [← h.perm.length_eq, d.listing_length h.bound]
-
-theorem ids_unique : ((d.listing xs n).map RiskCalendar.Events.Event.id).Nodup :=
-  (h.perm.map RiskCalendar.Events.Event.id).nodup_iff.mpr p.ids_unique
-
 theorem events (e : Event) : e ∈ p.events ↔ ∃ i, i < n ∧ d.entry xs i = e :=
   h.perm.mem_iff.symm.trans (d.mem_listing h.bound e)
 
@@ -1376,41 +1323,6 @@ theorem keys (k : Nat) : k ∈ p.keys ↔ ∃ i, i < n ∧ (d.entry xs i).cataly
     exact ⟨i, hi, hk⟩
   · rintro ⟨i, hi, hk⟩
     exact ⟨_, (h.events _).mpr ⟨i, hi, rfl⟩, hk⟩
-
-theorem groups (g : List Risk.Traj) :
-    g ∈ p.groups ↔ ∃ i, i < n ∧ p.cluster (d.entry xs i).catalyst = g := by
-  rw [p.mem_groups]
-  constructor
-  · rintro ⟨k, hk, hg⟩
-    obtain ⟨i, hi, rfl⟩ := (h.keys k).mp hk
-    exact ⟨i, hi, hg⟩
-  · rintro ⟨i, hi, hg⟩
-    exact ⟨_, (h.keys _).mpr ⟨i, hi, rfl⟩, hg⟩
-
-theorem bucket {i start stop : Nat} (loc : Location d xs n i start stop) (e : Event) :
-    e ∈ p.bucket (d.entry xs i).catalyst ↔
-      ∃ j, start ≤ j ∧ j < stop ∧ d.entry xs j = e := by
-  rw [p.mem_bucket]
-  constructor
-  · rintro ⟨he, hk⟩
-    obtain ⟨j, hj, rfl⟩ := (h.events e).mp he
-    obtain ⟨hl, hu⟩ := (loc.members j hj).mp hk
-    exact ⟨j, hl, hu, rfl⟩
-  · rintro ⟨j, hl, hu, rfl⟩
-    have hj := Nat.lt_of_lt_of_le hu loc.bound
-    exact ⟨(h.events _).mpr ⟨j, hj, rfl⟩, (loc.members j hj).mpr ⟨hl, hu⟩⟩
-
-theorem cluster {i start stop : Nat} (loc : Location d xs n i start stop) (f : Risk.Traj) :
-    f ∈ p.cluster (d.entry xs i).catalyst ↔
-      ∃ j, start ≤ j ∧ j < stop ∧ (d.entry xs j).traj = f := by
-  unfold RiskCalendar.Events.Input.cluster
-  rw [List.mem_map]
-  constructor
-  · rintro ⟨e, he, rfl⟩
-    obtain ⟨j, hl, hu, rfl⟩ := (h.bucket loc e).mp he
-    exact ⟨j, hl, hu, rfl⟩
-  · rintro ⟨j, hl, hu, he⟩
-    exact ⟨_, (h.bucket loc _).mpr ⟨j, hl, hu, rfl⟩, he⟩
 
 theorem time_heap : CalendarHeap.MinHeap xs n := by
   intro i j _ edge hj

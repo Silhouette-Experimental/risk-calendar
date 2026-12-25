@@ -1,5 +1,5 @@
 // From the repository root:
-// typst compile docs/event-risk-trajectories.typ output/pdf/event-risk-trajectories.pdf
+// typst compile docs/event-risk-trajectories.typ output/event-risk-trajectories.pdf
 #set document(title: "Event Risk Trajectories", description: "Combining scheduled events into a risk overlay for one asset.")
 #let ink = rgb("#1d3647")
 #let muted = rgb("#526573")
@@ -219,7 +219,7 @@ For example, if one event limits orders to 10 lots and a second requires a minim
   For a commitment $c$ at handoff time $t$ in live state $s$, admission under the calendar implies admission under each event, provided the checks use the same look-ahead and settlement buffer:
   $ Adm_t(f_calendar,s,c) ==> forall e in E, quad Adm_t(solo_e,s,c). $
 ]
-#proof("E3")[Fix an event $e$. E2 holds at every instant in the position window and in the commitment window. By Proposition 3 of _Risk Overlay Algebra_, a commitment that satisfies the tighter limits throughout both windows also satisfies the looser ones. In Lean, `admitted_solo` applies `admAt_antitone` to the grouped trajectories. `Input.published_admitted_solo` gives the result for the compressed schedule.]
+#proof("E3")[Fix an event $e$. E2 holds at every instant in the position window and in the commitment window. By Proposition 3 of _Risk Overlay Algebra_, a commitment that satisfies the tighter limits throughout both windows also satisfies the looser ones. In Lean, `Input.published_admitted_solo` applies `admAt_antitone` to the compressed schedule.]
 
 #example("Three quotes at 25 s")[
   The individual floors are 15 bp for the decision, 12 bp for the press conference and 10 bp for OPEC. Addition gives a calendar floor of 20 bp. Assume the quote and settlement window ends before 30 s and all caps pass.

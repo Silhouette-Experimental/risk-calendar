@@ -431,3 +431,29 @@ fn uncertain_delivery_and_timeout_never_release_a_reservation() {
     assert_eq!(m.recheck(Millis(13)), Mode::Suspended);
     assert_eq!(m.resume_after_reconciliation(Millis(13)), Mode::Normal);
 }
+
+#[test]
+fn an_inherited_position_restricts_either_side_and_only_closes_reduce_it() {
+    const TIGHT: [maker_risk::Segment; 1] = [at(
+        0,
+        Overlay {
+            band: Finite(Lots(4)),
+            ..Overlay::FREE
+        },
+    )];
+    let now = Millis(0);
+    for (position, side) in [(5, Sell), (-5, Buy)] {
+        let mut m = maker::<3>(position, 0, 1);
+        assert_eq!(m.install(now, report(1, &OPEN)), Decision::Installed);
+        let reducing = quote(side, 1, 1, 0);
+        assert!(m.handoff(now, reducing).unwrap().is_some());
+        // The pending quote fits the new limits. The position alone breaks the band.
+        assert_eq!(m.install(now, report(2, &TIGHT)), Decision::Installed);
+        assert_eq!(m.mode(), Mode::Restricted);
+        assert_eq!(
+            m.handoff(now, reducing),
+            Err(AdmitError::Refused(Refusal::Gross))
+        );
+        assert!(m.handoff(now, close(side, 1)).unwrap().is_some());
+    }
+}

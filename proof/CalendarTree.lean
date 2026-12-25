@@ -8,14 +8,6 @@ namespace CalendarTree
 
 open Bridge maker_risk maker_risk.schedule
 
-theorem bound_eq (a b : Bound Std.U64) : toBound a = toBound b ↔ a = b := by
-  cases a <;> cases b <;> simp [toBound, UScalar.eq_equiv]
-
-theorem overlay_eq (a b : Overlay) : toOverlay a = toOverlay b ↔ a = b := by
-  cases a
-  cases b
-  simp [toOverlay, bound_eq]
-
 /-- The distance field of an adjustment is an increase, not an absolute floor. -/
 def adjustment (s : risk_calendar.AdjustmentStep) : Risk.Overlay :=
   ⟨toBound s.band, toBound s.gross, toBound s.clip, toBound s.validity, toBound s.excess_dist⟩
@@ -194,36 +186,6 @@ theorem consistent_replace {off n i : Nat} {a : Cells} (ht : Consistent off n a)
   unfold children
   rw [keep (2 * p) (by omega) (by omega), keep (2 * p + 1) (by omega) (by omega)]
 
-/-- Evaluate a subtree from its leaves alone. This also covers non-power-of-two sizes. -/
-def foldTree (off n : Nat) (leaf : Cells) (p : Nat) : Risk.Overlay :=
-  if _h : 0 < p ∧ p < n then
-    combine off (foldTree off n leaf (2 * p)) (foldTree off n leaf (2 * p + 1))
-  else leaf p
-termination_by n - p
-decreasing_by all_goals omega
-
-theorem node_fold {off n : Nat} {a leaf : Cells} (ht : Consistent off n a)
-    (hl : ∀ j, n ≤ j → j < 2 * n → a (off + j) = leaf j)
-    (p : Nat) (hp : 0 < p) (hb : p < 2 * n) :
-    a (off + p) = foldTree off n leaf p := by
-  rw [foldTree]
-  split
-  · next h =>
-    rw [ht p hp h.2, children,
-      node_fold ht hl (2 * p) (by omega) (by omega),
-      node_fold ht hl (2 * p + 1) (by omega) (by omega)]
-  · exact hl p (by omega) hb
-termination_by n - p
-decreasing_by all_goals omega
-
-theorem root_after_replace {off n i : Nat} {a : Cells} (ht : Consistent off n a)
-    (hi : n ≤ i) (hb : i < 2 * n) (v : Risk.Overlay) :
-    replace off i a v (off + 1) =
-      foldTree off n (fun j => if j = i then v else a (off + j)) 1 := by
-  refine node_fold (consistent_replace ht hi v) ?_ 1 (by omega) (by omega)
-  intro j hj _
-  exact replace_leaf hb hj off a v
-
 /-! ## Slice operations and the extracted update loop -/
 
 theorem view_get (t : Slice Overlay) (k : Nat) (hk : k < t.val.length) :
@@ -251,10 +213,6 @@ private theorem write_spec (t : Slice Overlay) (i : Std.Usize) (v : Overlay)
     unfold view put
     rw [hu, get_set t.val i.val v hi k]
     by_cases he : k = i.val <;> simp [he]
-
-/-- The sibling pair containing the starting node bounds every access on the path. -/
-theorem path_bound {off i n len : Nat} (hs : off + 2 * n ≤ len) (hi : i < 2 * n) :
-    off + 2 * (i / 2) + 1 < len := by omega
 
 private theorem update_body_spec (t : Slice Overlay) (off j : Std.Usize)
     (hb : off.val + 2 * (j.val / 2) + 1 < t.val.length) :
