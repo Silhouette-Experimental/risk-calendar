@@ -12,9 +12,8 @@ theorem returns {α : Type} {r : Result α} {P : α → Prop}
 
 theorem get_set {α : Type} (xs : List α) (i : Nat) (v : α) (hi : i < xs.length)
     (j : Nat) : (xs.set i v)[j]? = if j = i then some v else xs[j]? := by
-  induction xs generalizing i j with
-  | nil => simp at hi
-  | cons x xs ih => cases i <;> cases j <;> simp_all [List.set]
+  rw [List.getElem?_set]
+  simp only [hi, ite_true, eq_comm (a := i)]
 
 theorem successor {i n : Std.Usize} (hi : i < n) :
     ∃ j, (i + 1#usize : Result Std.Usize) = ok j ∧ j.val = i.val + 1 :=
@@ -42,13 +41,6 @@ theorem ne_and {a b : Result Bool} {P Q : Prop}
   cases x <;> simp [hx, WP.spec_ok, ← hp]
   exact hb
 
-theorem ne_of_eq {α : Type} (inst : core.cmp.PartialEq α α) (a b : α)
-    (p : Prop) [Decidable p] (h : inst.eq a b = ok (decide p)) :
-    core.cmp.PartialEq.ne.trait_default inst a b ⦃ r => r = true ↔ ¬ p ⦄ := by
-  change (inst.eq a b >>= fun v => ok (!v)) ⦃ r => r = true ↔ ¬ p ⦄
-  rw [h]
-  by_cases hp : p <;> simp [hp, WP.spec_ok]
-
 theorem ne_spec {α : Type} (inst : core.cmp.PartialEq α α) (x y : α)
     {P : Prop} (h : inst.eq x y ⦃ b => b = true ↔ P ⦄) :
     core.cmp.PartialEq.ne.trait_default inst x y ⦃ b => b = false ↔ P ⦄ := by
@@ -64,24 +56,14 @@ theorem bound_test (inst : core.cmp.PartialEq Std.U64 Std.U64)
     simp [Bound.Insts.CoreCmpPartialEqBound.eq, Bound.read_discriminant,
       core.cmp.impls.PartialEqShared.eq, h, toBound, UScalar.eq_equiv]
 
-theorem overlay_eq_decide (a b : Overlay) :
-    Overlay.Insts.CoreCmpPartialEqOverlay.eq a b =
-      ok (decide (toOverlay a = toOverlay b)) := by
+theorem overlay_eq_spec (x y : Overlay) :
+    Overlay.Insts.CoreCmpPartialEqOverlay.eq x y
+      ⦃ b => b = true ↔ toOverlay x = toOverlay y ⦄ := by
   have hl := bound_test Lots.Insts.CoreCmpPartialEqLots (fun _ _ => rfl)
   have hm := bound_test Millis.Insts.CoreCmpPartialEqMillis (fun _ _ => rfl)
   have hd := bound_test CentiBp.Insts.CoreCmpPartialEqCentiBp (fun _ _ => rfl)
   simp only [Overlay.Insts.CoreCmpPartialEqOverlay.eq, hl, hm, hd, bind_ok, test_and]
-  simp [toOverlay]
-
-theorem overlay_eq_spec (x y : Overlay) :
-    Overlay.Insts.CoreCmpPartialEqOverlay.eq x y
-      ⦃ b => b = true ↔ toOverlay x = toOverlay y ⦄ := by
-  simp [overlay_eq_decide x y, WP.spec_ok]
-
-theorem overlay_ne_spec (a b : Overlay) :
-    core.cmp.PartialEq.ne.trait_default Overlay.Insts.CoreCmpPartialEqOverlay a b
-      ⦃ v => v = true ↔ toOverlay a ≠ toOverlay b ⦄ :=
-  ne_of_eq _ a b _ (overlay_eq_decide a b)
+  simp [toOverlay, WP.spec_ok]
 
 theorem overlay_ne_false (x y : Overlay) :
     core.cmp.PartialEq.ne.trait_default Overlay.Insts.CoreCmpPartialEqOverlay x y

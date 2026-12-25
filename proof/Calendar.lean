@@ -77,11 +77,6 @@ def Emission (write : Bool) (initial : Slice Segment) (ys : Points)
   | .Err e => e = .OutputCapacity ∧ initial.val.length < ys.length ∧
       Buffer write initial out initial.val.length (ys.take initial.val.length)
 
-private theorem take_before (ys zs : Points) : (ys ++ zs).take ys.length = ys := by
-  induction ys with
-  | nil => rfl
-  | cons x xs ih => exact congrArg (List.cons x) ih
-
 private theorem Buffer.full {write : Bool} {initial out : Slice Segment}
     {k : Nat} {ys all : Points} {x : Nat × Risk.Overlay} {zs : Points}
     (h : Buffer write initial out k ys) (hk : k = out.val.length)
@@ -92,7 +87,7 @@ private theorem Buffer.full {write : Bool} {initial out : Slice Segment}
   · rw [List.length_append, List.length_cons, h.count]; omega
   · have ht : (ys ++ x :: zs).take initial.val.length = ys := by
       rw [← eq, ← h.count]
-      exact take_before _ _
+      exact List.take_left
     rw [ht, ← eq]
     exact h
 
@@ -236,7 +231,7 @@ variable {d : Data} {xs : List Cursor} {n cap t q : Nat}
   {write : Bool} {ts : List Nat} {ys : Points} {z : AppliedResult}
 
 private theorem finish_spec (prev : Overlay) (w : Std.Usize)
-    (app : Applied d p xs n t heap tree q z)
+    (app : Applied d p xs n t heap tree z)
     (hh : heap.val.length = xs.length) (ht : tree.val.length = cap)
     (cuts : TailCuts p t ts) (buf : Buffer write initial out w.val ys)
     (eq : p.publish = ys ++ rest p w.val prev ts) :
@@ -271,7 +266,7 @@ private theorem finish_spec (prev : Overlay) (w : Std.Usize)
     omega
 
 private theorem emit_spec (now : Millis) (o : Overlay) (w : Std.Usize)
-    (app : Applied d p xs n now.val heap tree q z)
+    (app : Applied d p xs n now.val heap tree z)
     (hh : heap.val.length = xs.length) (ht : tree.val.length = cap)
     (cuts : TailCuts p now.val ts) (buf : Buffer write initial out w.val ys)
     (eq : p.publish = ys ++ (now.val, Bridge.toOverlay o) ::
@@ -331,13 +326,12 @@ private theorem body_spec (b : CentiBp) (p : Revision b.val) (n : Std.Usize)
   · next hz => exact save (.inl (zero.mp hz))
   · next hn =>
     have hw := mt zero.mpr hn
-    refine WP.spec_bind (overlay_ne_spec o prev) ?_
+    refine WP.spec_bind (overlay_ne_false o prev) ?_
     intro v he
     split
-    · next changed => exact save (.inr (he.mp changed))
+    · next changed => exact save (.inr fun h => by simp [he.mpr h] at changed)
     · next same =>
-      have ho : Bridge.toOverlay o = Bridge.toOverlay prev :=
-        Classical.byContradiction (fun h => same (he.mpr h))
+      have ho : Bridge.toOverlay o = Bridge.toOverlay prev := he.mp (by simpa using same)
       rw [rest_skip hw (hv.symm.trans ho)] at eq
       exact finish_spec prev w app hh ht cuts buf eq
 
@@ -612,7 +606,7 @@ theorem Pass.success (h : Pass d b hc tc initial write r) {k : Std.Usize}
     exact ⟨p, hp, ho⟩
 
 /-- An error is atomic in a counting pass. In a direct pass the only possible
-shortage is a zero-length buffer for the empty risk_calendar. -/
+shortage is a zero-length buffer for the empty calendar. -/
 private theorem Pass.failure (h : Pass d b hc tc initial write r) {e : PublishError}
     (hr : r.1 = .Err e)
     (safe : write = false ∨ ∀ p, plan d b hc tc = .Ok p →
@@ -699,19 +693,16 @@ private theorem failure_unique {oc : Nat} {e f : PublishError}
   · rw [hp] at hf; cases hf
   · exact he.trans hf.symm
 
-/-- Every specified failure occurs, with exactly the original output slice. -/
-theorem publish_failure (d : Data) (b : CentiBp) (heap : Slice Cursor)
-    (tree : Slice Overlay) (out : Slice Segment) (e : PublishError)
-    (bad : Failure d b heap.val.length tree.val.length out.val.length e) :
-    risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
-      z.1 = .Err e ∧ z.2.2.2 = out ⦄ := by
-  refine WP.spec_mono (publish_spec d b heap tree out) ?_
-  intro z h
+/-- `publish` fails exactly as specified, and no error changes the output. -/
+theorem publish_error (d : Data) (b : CentiBp) (heap : Slice Cursor)
+    (tree : Slice Overlay) (out : Slice Segment) :
+    risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z => ∀ e,
+      (z.1 = .Err e ↔ Failure d b heap.val.length tree.val.length out.val.length e) ∧
+      (z.1 = .Err e → z.2.2.2 = out) ⦄ := by
+  refine WP.spec_mono (publish_spec d b heap tree out) fun z h e =>
+    ⟨⟨fun he => (h.error e he).2, fun bad => ?_⟩, fun he => (h.error e he).1⟩
   cases hz : z.1 with
-  | Err f =>
-    obtain ⟨same, why⟩ := h.error f hz
-    rw [failure_unique why bad]
-    exact ⟨rfl, same⟩
+  | Err f => rw [failure_unique (h.error f hz).2 bad]
   | Ok k =>
     obtain ⟨p, hp, buf⟩ := h.success k hz
     rcases bad with he | ⟨q, hq, _, short⟩
@@ -721,6 +712,14 @@ theorem publish_failure (d : Data) (b : CentiBp) (heap : Slice Cursor)
       have hb := buf.bound
       have hn := buf.count
       omega
+
+theorem publish_failure (d : Data) (b : CentiBp) (heap : Slice Cursor)
+    (tree : Slice Overlay) (out : Slice Segment) (e : PublishError)
+    (bad : Failure d b heap.val.length tree.val.length out.val.length e) :
+    risk_calendar.publish b d.occurrences d.steps heap tree out ⦃ z =>
+      z.1 = .Err e ∧ z.2.2.2 = out ⦄ :=
+  WP.spec_mono (publish_error d b heap tree out) fun _ h =>
+    ⟨(h e).1.mpr bad, (h e).2 ((h e).1.mpr bad)⟩
 
 theorem publish_invalid (d : Data) (b : CentiBp) (heap : Slice Cursor)
     (tree : Slice Overlay) (out : Slice Segment) (hc : d.size ≤ heap.val.length) (bad : ¬ d.Flat) :
@@ -763,21 +762,12 @@ theorem publish_output_capacity (d : Data) (b : CentiBp) (heap : Slice Cursor)
 
 /-! ## From the returned prefix to the installed trajectory -/
 
-private theorem drop_step (xs : List Segment) (i : Nat) (hi : i < xs.length) :
-    xs.drop i = xs[i] :: xs.drop (i + 1) := by
-  induction xs generalizing i with
-  | nil => simp at hi
-  | cons x xs ih =>
-    cases i with
-    | zero => rfl
-    | succ i => exact ih i (Nat.lt_of_succ_lt_succ hi)
-
 private theorem eval_drop (xs : List Segment) (i : Nat) (a : Risk.Overlay) (t : Nat)
     (hi : i ≤ xs.length) :
     Schedule.evalFrom xs i a t = RiskCalendar.Events.readFrom t a ((xs.drop i).map decode) := by
   rw [Schedule.evalFrom]
   by_cases hb : i < xs.length
-  · rw [dite_eq_left hb, drop_step xs i hb, List.map_cons, RiskCalendar.Events.readFrom]
+  · rw [dite_eq_left hb, List.drop_eq_getElem_cons hb, List.map_cons, RiskCalendar.Events.readFrom]
     change (if t < xs[i].from.val then a else
       Schedule.evalFrom xs (i + 1) (Bridge.toOverlay xs[i].overlay) t) =
       if xs[i].from.val ≤ t then

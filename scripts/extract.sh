@@ -5,9 +5,8 @@ cd "$(dirname "$0")/.."
 
 scripts/check-pins.sh
 
-if [[ ! -d proof/.lake/packages/riskproof ]]; then
-  (cd proof && lake exe cache get)
-fi
+# Always resolve: Lake then checks out the pinned kernel if the local copy is older.
+(cd proof && lake exe cache get)
 
 stage=target/aeneas/stage
 out=target/aeneas/out

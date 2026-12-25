@@ -31,7 +31,7 @@ jobs:
       - run: cargo run --locked --features handoff --example event_risk
       - name: Compile Typst specification
         run: |
-          curl -sSfL https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz | tar -xJ --strip-components=1 -C "$RUNNER_TEMP"
+          curl -sSfL --retry 5 https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-unknown-linux-musl.tar.xz | tar -xJ --strip-components=1 -C "$RUNNER_TEMP"
           mkdir -p output
           "$RUNNER_TEMP/typst" compile docs/event-risk-trajectories.typ output/event-risk-trajectories.pdf
 
@@ -48,12 +48,13 @@ jobs:
           AENEAS_DIR="$RUNNER_TEMP/aeneas"
           echo "AENEAS_DIR=$AENEAS_DIR" >> "$GITHUB_ENV"
           mkdir -p "$AENEAS_DIR"
-          curl -sSfL "https://github.com/AeneasVerif/aeneas/releases/download/$AENEAS_RELEASE/aeneas-linux-x86_64.tar.gz" | tar -xz -C "$AENEAS_DIR"
+          curl -sSfL --retry 5 "https://github.com/AeneasVerif/aeneas/releases/download/$AENEAS_RELEASE/aeneas-linux-x86_64.tar.gz" | tar -xz -C "$AENEAS_DIR"
           channel=$(sed -n 's/^channel = "\(.*\)"/\1/p' "$AENEAS_DIR/rust-toolchain")
           rustup toolchain install "$channel" --profile minimal -c rustc-dev -c llvm-tools -c rust-src
       - name: Lean
+        shell: bash # adds pipefail, so a failed download fails this step
         run: |
-          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          curl -sSfL --retry 5 https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Check the calendar model
         working-directory: model/lean

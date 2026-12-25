@@ -55,49 +55,6 @@ theorem key_eq (h : Reorders xs ys n) {i : Nat} (hi : n ≤ i) :
 
 end Reorders
 
-private theorem swap_head (xs : List Cursor) (x : Cursor) (i : Nat) (hi : i < xs.length) :
-    (xs[i] :: xs.set i x).Perm (x :: xs) := by
-  induction xs generalizing i with
-  | nil => simp at hi
-  | cons y xs ih =>
-    cases i with
-    | zero => exact .swap _ _ _
-    | succ i =>
-      have hi' : i < xs.length := Nat.lt_of_succ_lt_succ hi
-      change (xs[i] :: y :: xs.set i x).Perm (x :: y :: xs)
-      exact (List.Perm.swap _ _ _).trans
-        ((List.Perm.cons y (ih i hi')).trans (.swap _ _ _))
-
-private theorem swap_perm (xs : List Cursor) (i j : Nat)
-    (hi : i < xs.length) (hj : j < xs.length) :
-    ((xs.set i xs[j]).set j xs[i]).Perm xs := by
-  induction xs generalizing i j with
-  | nil => simp at hi
-  | cons x xs ih =>
-    cases i <;> cases j
-    · exact .refl _
-    · exact swap_head xs x _ (Nat.lt_of_succ_lt_succ hj)
-    · exact swap_head xs x _ (Nat.lt_of_succ_lt_succ hi)
-    · exact .cons x (ih _ _ (Nat.lt_of_succ_lt_succ hi) (Nat.lt_of_succ_lt_succ hj))
-
-private theorem take_set (xs : List Cursor) (n i : Nat) (x : Cursor) :
-    (xs.set i x).take n = (xs.take n).set i x := by
-  induction xs generalizing n i with
-  | nil => simp
-  | cons y xs ih => cases n <;> cases i <;> simp [List.set, ih]
-
-private theorem drop_set (xs : List Cursor) (n i : Nat) (x : Cursor) (hi : i < n) :
-    (xs.set i x).drop n = xs.drop n := by
-  induction xs generalizing n i with
-  | nil => simp
-  | cons y xs ih =>
-    cases n with
-    | zero => omega
-    | succ n =>
-      cases i with
-      | zero => rfl
-      | succ i => exact ih n i (by omega)
-
 private theorem key_set (xs : List Cursor) (i k : Nat) (x : Cursor) (hi : i < xs.length) :
     key (xs.set i x) k = if k = i then x.key.val else key xs k := by
   unfold key
@@ -118,12 +75,12 @@ theorem reorders (h : Swapped xs ys i j) (hi : i < n) (hj : j < n) :
   obtain ⟨hi', hj', rfl⟩ := h
   refine ⟨by simp, ?_, ?_⟩
   · intro m hm
-    rw [take_set, take_set]
+    rw [List.take_set, List.take_set]
     have hti : i < (xs.take m).length := by rw [List.length_take]; omega
     have htj : j < (xs.take m).length := by rw [List.length_take]; omega
-    simpa only [List.getElem_take] using swap_perm (xs.take m) i j hti htj
+    simpa only [List.getElem_take] using List.set_set_perm hti htj
   · intro m hm
-    rw [drop_set _ _ _ _ (show j < m by omega), drop_set _ _ _ _ (show i < m by omega)]
+    rw [List.drop_set_of_lt (show j < m by omega), List.drop_set_of_lt (show i < m by omega)]
 
 theorem keys (h : Swapped xs ys i j) (k : Nat) :
     key ys k = if k = j then key xs i else if k = i then key xs j else key xs k := by

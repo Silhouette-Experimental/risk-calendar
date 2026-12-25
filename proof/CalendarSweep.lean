@@ -25,33 +25,6 @@ def root (n : Nat) (a : Cells) := if n = 0 then Risk.free else a 1
 
 /-! ## Folding the frontier of a one-based tree -/
 
-private def span (lo : Nat) : Nat → List Nat
-  | 0 => []
-  | m + 1 => lo :: span (lo + 1) m
-
-private theorem mem_span (lo m j : Nat) :
-    j ∈ span lo m ↔ lo ≤ j ∧ j < lo + m := by
-  induction m generalizing lo with
-  | zero => simp [span]
-  | succ m ih =>
-    rw [span, List.mem_cons, ih]
-    omega
-
-private theorem span_nodup (lo m : Nat) : (span lo m).Nodup := by
-  induction m generalizing lo with
-  | zero => exact .nil
-  | succ m ih =>
-    rw [span, List.nodup_cons, mem_span]
-    exact ⟨by omega, ih _⟩
-
-private theorem span_snoc (lo m : Nat) :
-    span lo (m + 1) = span lo m ++ [lo + m] := by
-  induction m generalizing lo with
-  | zero => simp [span]
-  | succ m ih =>
-    rw [span, ih, span, List.cons_append]
-    rw [show lo + 1 + m = lo + (m + 1) by omega]
-
 private theorem combine_assoc (off : Nat) (x y z : Risk.Overlay) :
     combine off (combine off x y) z = combine off x (combine off y z) := by
   by_cases h : off = 0
@@ -81,9 +54,9 @@ No power-of-two assumption or identity law for unbounded inputs is needed. -/
 theorem frontier {off n : Nat} {a : Cells} (h : Consistent off n a)
     (hn : 0 < n) (b : Risk.Overlay) :
     combine off b (a (off + 1)) =
-      ((span n n).map (fun j => a (off + j))).foldl (combine off) b := by
+      ((List.range' n n).map (fun j => a (off + j))).foldl (combine off) b := by
   suffices ∀ k, 0 < k → k ≤ n → combine off b (a (off + 1)) =
-      ((span k k).map (fun j => a (off + j))).foldl (combine off) b from
+      ((List.range' k k).map (fun j => a (off + j))).foldl (combine off) b from
     this n hn (Nat.le_refl _)
   intro k
   induction k with
@@ -93,14 +66,14 @@ theorem frontier {off n : Nat} {a : Cells} (h : Consistent off n a)
     by_cases hz : k = 0
     · subst k; rfl
     have hp : 0 < k := by omega
-    have old : span k k = k :: span (k + 1) (k - 1) := by
+    have old : List.range' k k = k :: List.range' (k + 1) (k - 1) := by
       conv => lhs; arg 2; rw [show k = (k - 1) + 1 by omega]
-      rw [span]
-    have new : span (k + 1) (k + 1) =
-        (span (k + 1) (k - 1) ++ [2 * k]) ++ [2 * k + 1] := by
-      rw [span_snoc]
-      have e : span (k + 1) k = span (k + 1) (k - 1) ++ [2 * k] := by
-        have e' := span_snoc (k + 1) (k - 1)
+      rw [List.range'_succ]
+    have new : List.range' (k + 1) (k + 1) =
+        (List.range' (k + 1) (k - 1) ++ [2 * k]) ++ [2 * k + 1] := by
+      rw [List.range'_1_concat]
+      have e : List.range' (k + 1) k = List.range' (k + 1) (k - 1) ++ [2 * k] := by
+        have e' := List.range'_1_concat (s := k + 1) (n := k - 1)
         rw [show k - 1 + 1 = k by omega, show k + 1 + (k - 1) = 2 * k by omega] at e'
         exact e'
       rw [e, show k + 1 + k = 2 * k + 1 by omega]
@@ -118,14 +91,8 @@ private theorem fold_join (ys : List Risk.Overlay) (a : Risk.Overlay) :
 
 private theorem fold_perm (a : Cells) {xs ys : List Nat} (h : xs.Perm ys)
     (b : Risk.Overlay) :
-    (xs.map a).foldl (combine 0) b = (ys.map a).foldl (combine 0) b := by
-  induction h generalizing b with
-  | nil => rfl
-  | cons x _ ih => exact ih (combine 0 b (a x))
-  | swap x y xs =>
-    simp only [List.map_cons, List.foldl_cons]
-    exact congrArg (fun z => (xs.map a).foldl (combine 0) z) (combine_swap 0 b _ _)
-  | trans _ _ ih₁ ih₂ => exact (ih₁ b).trans (ih₂ b)
+    (xs.map a).foldl (combine 0) b = (ys.map a).foldl (combine 0) b :=
+  (h.map a).foldl_eq' (fun x _ y _ z => combine_swap 0 z x y) b
 
 private theorem fold_free (a : Cells) (js : List Nat) (b : Risk.Overlay)
     (hb : RiskCalendar.Events.representable U64.max b.dist)
@@ -273,7 +240,7 @@ theorem cluster_root (h : Forest d xs n a v) (lay : Layout d p xs n)
     exact hv
   constructor
   · rintro ⟨u, hu, ho⟩
-    rw [mem_span] at hu
+    rw [List.mem_range'_1] at hu
     let j := l + (u - (r - l))
     have hl : l ≤ j := by unfold j; omega
     have hr : j < r := by unfold j; omega
@@ -283,7 +250,7 @@ theorem cluster_root (h : Forest d xs n a v) (lay : Layout d p xs n)
     exact ho
   · rintro ⟨j, hj, hk, ho⟩
     obtain ⟨hl, hr⟩ := (loc.members j hj).mp hk
-    exact ⟨(r - l) + (j - l), (mem_span _ _ _).mpr ⟨by omega, by omega⟩,
+    exact ⟨(r - l) + (j - l), List.mem_range'_1.mpr ⟨by omega, by omega⟩,
       (cell j hl hr).trans ho⟩
 
 /-- The top root stacks one lower root per distinct key. The base is added
@@ -291,7 +258,7 @@ once, after the tree fold, including when there are no occurrences. -/
 theorem top_root (h : Forest d xs n a v) (lay : Layout d p xs n) :
     withBase base (root n a) = modelValue d p xs n v := by
   have front : withBase base (root n a) =
-      ((span n n).map a).foldl (combine 0) (seed base) := by
+      ((List.range' n n).map a).foldl (combine 0) (seed base) := by
     by_cases hz : n = 0
     · subst n
       exact RiskCalendar.Events.stack_free (a := seed base) (limit := U64.max) p.ok.1
@@ -301,8 +268,8 @@ theorem top_root (h : Forest d xs n a v) (lay : Layout d p xs n) :
       exact he
   rw [front]
   let R := fun j k => ∃ i, i < n ∧ topSlot xs i = j ∧ (d.entry xs i).catalyst = k
-  refine sparse_fold a (groupValue d xs n v) R ?_ ?_ (span n n) p.keys
-    (span_nodup _ _) p.keys_unique ?_ ?_ (seed base) p.ok.1
+  refine sparse_fold a (groupValue d xs n v) R ?_ ?_ (List.range' n n) p.keys
+    (List.nodup_range' 1) p.keys_unique ?_ ?_ (seed base) p.ok.1
   · rintro _ _ _ _ ⟨i, hi, rfl, rfl⟩ ⟨j, hj, rfl, rfl⟩
     obtain ⟨_, _, x⟩ := lay.locations i hi
     obtain ⟨_, _, y⟩ := lay.locations j hj
@@ -313,9 +280,9 @@ theorem top_root (h : Forest d xs n a v) (lay : Layout d p xs n) :
     obtain ⟨i, hi, he⟩ := (lay.keys k).mp hk
     obtain ⟨_, _, loc⟩ := lay.locations i hi
     have := slots loc
-    exact ⟨topSlot xs i, (mem_span _ _ _).mpr ⟨by omega, by omega⟩, i, hi, rfl, he⟩
+    exact ⟨topSlot xs i, List.mem_range'_1.mpr ⟨by omega, by omega⟩, i, hi, rfl, he⟩
   · intro j hj none
-    rw [mem_span] at hj
+    rw [List.mem_range'_1] at hj
     apply h.gaps j hj.1 (by omega)
     intro i hi he
     exact none _ ((lay.keys _).mpr ⟨i, hi, rfl⟩) ⟨i, hi, he.symm, rfl⟩
@@ -716,7 +683,6 @@ end Sweep
 structure Cleared (tree out : Slice Overlay) (n : Nat) : Prop where
   length_eq : out.val.length = tree.val.length
   free : ∀ j, j < 4 * n → view out j = Risk.free
-  suffix : ∀ j, 4 * n ≤ j → out.val[j]? = tree.val[j]?
 
 theorem clear_spec (tree : Slice Overlay) (n : Std.Usize)
     (ht : 4 * n.val ≤ tree.val.length) :
@@ -727,9 +693,8 @@ theorem clear_spec (tree : Slice Overlay) (n : Std.Usize)
     (fun ((_, j) : Slice Overlay × Std.Usize) => 4 * n.val - j.val)
     (fun ((a, j) : Slice Overlay × Std.Usize) =>
       a.val.length = tree.val.length ∧ j.val ≤ 4 * n.val ∧
-      (∀ u, u < j.val → a.val[u]? = some Overlay.FREE) ∧
-      (∀ u, j.val ≤ u → a.val[u]? = tree.val[u]?))
-  · rintro ⟨a, j⟩ ⟨hlen, hj, free, rest⟩
+      ∀ u, u < j.val → a.val[u]? = some Overlay.FREE)
+  · rintro ⟨a, j⟩ ⟨hlen, hj, free⟩
     change a.val.length = tree.val.length at hlen
     change j.val ≤ 4 * n.val at hj
     simp only [risk_calendar.publish_pass_loop0.body]
@@ -745,27 +710,24 @@ theorem clear_spec (tree : Slice Overlay) (n : Std.Usize)
       step with hw as ⟨b, eb⟩
       step as ⟨j', hj'⟩
       have ej : j'.val = j.val + 1 := by scalar_tac
-      refine ⟨by rw [eb, List.length_set, hlen], by omega, ?_, ?_, by omega⟩
-      · intro u hu
-        rw [eb, get_set _ _ _ hb]
-        split
-        · rfl
-        · exact free u (by omega)
-      · intro u hu
-        rw [eb, get_set _ _ _ hb, ite_eq_right (show u ≠ j.val by omega)]
-        exact rest u (by omega)
+      refine ⟨by rw [eb, List.length_set, hlen], by omega, ?_, by omega⟩
+      intro u hu
+      rw [eb, get_set _ _ _ hb]
+      split
+      · rfl
+      · exact free u (by omega)
     · next hge =>
       simp only [WP.spec_ok]
       have he : j.val = 4 * n.val := by scalar_tac
-      refine ⟨hlen, ?_, fun u hu => rest u (by omega)⟩
+      refine ⟨hlen, ?_⟩
       intro u hu
       have hv : a.val[u]? = some Overlay.FREE := free u (by omega)
       simp only [view, hv, Option.map_some, Option.getD_some, Bridge.free_maps]
   · have hz : (0#usize).val = 0 := by scalar_tac
-    refine ⟨rfl, by omega, ?_, fun _ _ => rfl⟩
+    refine ⟨rfl, by omega, ?_⟩
     intro u hu; omega
 
-/-- Entry point immediately after `CalendarInput.prepare_success`. -/
+/-- The cleared workspace starts the sweep at time zero. -/
 theorem setup_spec (d : Data) (hf : d.Flat) (p : Revision base)
     (heap : Slice Cursor) (tree : Slice Overlay) (n : Std.Usize)
     (lay : Layout d p heap.val n.val) (ht : 4 * n.val ≤ tree.val.length) :
@@ -790,21 +752,7 @@ private theorem take_root {ys : List Cursor} {q : Nat}
 
 private theorem take_snoc (ys : List Cursor) (j : Nat) (hj : j < ys.length) :
     ys.take (j + 1) = ys.take j ++ [cursor ys j] := by
-  rw [cursor_eq hj]
-  induction ys generalizing j with
-  | nil => simp at hj
-  | cons y ys ih =>
-    cases j with
-    | zero => rfl
-    | succ j =>
-      have hj' : j < ys.length := Nat.lt_of_succ_lt_succ hj
-      exact congrArg (List.cons y) (ih j hj')
-
-private theorem last_front (ys : List Cursor) (c : Cursor) :
-    (c :: ys).Perm (ys ++ [c]) := by
-  induction ys with
-  | nil => exact .refl _
-  | cons y ys ih => exact (List.Perm.swap _ _ _).trans (.cons y ih)
+  rw [cursor_eq hj, List.take_append_getElem]
 
 private theorem removed {ys zs rest : List Cursor} {j : Nat}
     (hs : CalendarHeap.Swapped ys zs 0 j)
@@ -821,7 +769,7 @@ private theorem removed {ys zs rest : List Cursor} {j : Nat}
     simp only [cursor, get_set _ _ _ hb, ite_true, Option.getD_some]
   have hperm := hp.perm (j + 1) (Nat.le_refl _)
   rw [take_snoc zs j hj, hlast, he] at hperm
-  exact ((last_front (zs.take j) (cursor ys 0)).trans hperm).cons_inv
+  exact ((List.perm_append_singleton (cursor ys 0) (zs.take j)).symm.trans hperm).cons_inv
 
 private theorem read_cursor (heap : Slice Cursor) (hq : 0 < heap.val.length) :
     Slice.index_usize heap 0#usize ⦃ c => c = cursor heap.val 0 ⦄ := by
@@ -889,47 +837,28 @@ private theorem move_spec (lay : Layout d p xs n) (hf : d.Flat)
 /-! ## The extracted simultaneous-change loop -/
 
 private structure Running (d : Data) (xs : List Cursor) (n t : Nat)
-    (initial : Slice Cursor) (original : Slice Overlay) (q₀ : Nat)
+    (initial : Slice Cursor) (original : Slice Overlay)
     (heap : Slice Cursor) (tree : Slice Overlay) (q : Nat) : Prop where
   heap_length : heap.val.length = initial.val.length
   tree_length : tree.val.length = original.val.length
   sweep : Sweep d xs n t (t + 1) heap tree q
-  progress : work heap q < work initial q₀ ∨ (heap = initial ∧ q = q₀)
 
-/-- The state after draining one timestamp. The strict decrease is conditional
-only on having started at a nonempty heap's minimum. -/
+/-- The state after draining one timestamp. -/
 structure Drained (d : Data) (xs : List Cursor) (n t : Nat)
-    (initial : Slice Cursor) (original : Slice Overlay) (q₀ : Nat)
+    (initial : Slice Cursor) (original : Slice Overlay)
     (heap : Slice Cursor) (tree : Slice Overlay) (q : Nat) : Prop where
   heap_length : heap.val.length = initial.val.length
   tree_length : tree.val.length = original.val.length
   sweep : Sweep d xs n (t + 1) (t + 1) heap tree q
-  work_le : work heap q ≤ work initial q₀
-  decrease : 0 < q₀ → keyAt initial.val 0 = t → work heap q < work initial q₀
 
 private theorem Running.finish {initial heap : Slice Cursor} {original tree : Slice Overlay}
-    {t q₀ q : Nat} (h : Running d xs n t initial original q₀ heap tree q)
+    {t q : Nat} (h : Running d xs n t initial original heap tree q)
     (lay : Layout d p xs n) (hf : d.Flat) (stop : 0 < q → keyAt heap.val 0 ≠ t) :
-    Drained d xs n t initial original q₀ heap tree q := by
-  have hm (hq : 0 < q) : t + 1 ≤ keyAt heap.val 0 := by
-    obtain ⟨_, _, _, _, _, hl⟩ := h.sweep.root_live hq
-    have := stop hq
-    omega
-  refine ⟨h.heap_length, h.tree_length, h.sweep.retime lay hf (Nat.le_refl _) hm, ?_, ?_⟩
-  · rcases h.progress with hd | ⟨rfl, rfl⟩
-    · exact Nat.le_of_lt hd
-    · exact Nat.le_refl _
-  · intro hp he
-    rcases h.progress with hd | ⟨rfl, rfl⟩
-    · exact hd
-    · exact (stop hp he).elim
-
-private theorem Running.work_le {initial heap : Slice Cursor} {original tree : Slice Overlay}
-    {t q₀ q : Nat} (h : Running d xs n t initial original q₀ heap tree q) :
-    work heap q ≤ work initial q₀ := by
-  rcases h.progress with hd | ⟨rfl, rfl⟩
-  · exact Nat.le_of_lt hd
-  · exact Nat.le_refl _
+    Drained d xs n t initial original heap tree q := by
+  refine ⟨h.heap_length, h.tree_length, h.sweep.retime lay hf (Nat.le_refl _) fun hq => ?_⟩
+  obtain ⟨_, _, _, _, _, hl⟩ := h.sweep.root_live hq
+  have := stop hq
+  omega
 
 set_option maxHeartbeats 1000000 in
 /-- This loop terminates by the sum of unread steps, not by the number of
@@ -939,16 +868,16 @@ theorem apply_at_loop_spec (d : Data) (hf : d.Flat) (p : Revision base)
     (initial : Slice Cursor) (original : Slice Overlay) (pending : Std.Usize) (now : Millis)
     (start : Sweep d xs n now.val now.val initial original pending.val) :
     risk_calendar.apply_at_loop d.steps initial original pending now ⦃ r =>
-      Drained d xs n now.val initial original pending.val r.2.1 r.2.2 r.1.val ⦄ := by
+      Drained d xs n now.val initial original r.2.1 r.2.2 r.1.val ⦄ := by
   unfold risk_calendar.apply_at_loop
   apply loop.spec_decr_nat
     (fun ((h, _, q, _) : Slice Cursor × Slice Overlay × Std.Usize × Millis) => work h q.val)
     (fun ((h, a, q, t) : Slice Cursor × Slice Overlay × Std.Usize × Millis) =>
-      t = now ∧ Running d xs n now.val initial original pending.val h a q.val)
+      t = now ∧ Running d xs n now.val initial original h a q.val)
   · rintro ⟨heap, tree, q, t⟩ ⟨et, inv⟩
     change t = now at et
     subst t
-    change Running d xs n now.val initial original pending.val heap tree q.val at inv
+    change Running d xs n now.val initial original heap tree q.val at inv
     have sw := inv.sweep
     have hb := sw.bound
     have ht := sw.capacity
@@ -1025,15 +954,15 @@ theorem apply_at_loop_spec (d : Data) (hf : d.Flat) (p : Revision base)
         have next : Sweep d xs n now.val (now.val + 1) heap₂ tree₂ q'.val := by
           refine ⟨by omega, Nat.le_trans hq' sw.pending, by omega, hh, bump k i,
             prog', rows'.perm perm, trees'⟩
-        have run : Running d xs n now.val initial original pending.val heap₂ tree₂ q'.val :=
+        have run : Running d xs n now.val initial original heap₂ tree₂ q'.val :=
           ⟨hl₂.trans (hlen.trans inv.heap_length), hl'.trans (hl.trans inv.tree_length),
-            next, .inl (Nat.lt_of_lt_of_le hd inv.work_le)⟩
+            next⟩
         exact ⟨run, hd⟩
     · next hzero =>
       simp only [WP.spec_ok]
       have hq : q.val = 0 := by scalar_tac
       exact inv.finish lay hf (fun hp => by omega)
-  · exact ⟨rfl, rfl, rfl, start.begin_batch, .inr ⟨rfl, rfl⟩⟩
+  · exact ⟨rfl, rfl, rfl, start.begin_batch⟩
 
 /-! ## Relating a drained batch to the model schedule -/
 
@@ -1146,15 +1075,9 @@ variable {heap : Slice Cursor} {tree : Slice Overlay} {q t : Nat}
 
 theorem resolved (h : Sweep d xs n (t + 1) (t + 1) heap tree q)
     (lay : Layout d p xs n) (hf : d.Flat) :
-    (∀ i, i < n → view tree (address (cursor xs i)) = (d.entry xs i).traj t) ∧
-    (∀ i, i < n → view tree (2 * topSlot xs i + 1) =
-      p.charge t (d.entry xs i).catalyst) ∧
     withBase base (root n (view tree)) = p.aggregate t := by
   obtain ⟨k, prog, _, trees⟩ := h.rows
-  have hv (i : Nat) (hi : i < n) := prog.value lay hf hi
-  refine ⟨?_, ?_, (trees.top_root lay).trans (model_at lay hv)⟩
-  · intro i hi; exact (trees.leaves i hi).trans (hv i hi)
-  · intro i hi; exact (trees.cluster_root lay hi).trans (group_at lay hv _)
+  exact (trees.top_root lay).trans (model_at lay fun i hi => prog.value lay hf hi)
 
 theorem later_cut (h : Sweep d xs n (t + 1) (t + 1) heap tree q)
     (lay : Layout d p xs n) (hf : d.Flat) {u : Nat} (hu : u ∈ p.cuts) (hlt : t < u) :
@@ -1191,14 +1114,11 @@ end Sweep
 
 abbrev AppliedResult := Std.Usize × Slice Cursor × Slice Overlay
 
-/-- Public contract for the outer loop. Its progress measure is `work`;
-the initial empty-calendar iteration is permitted and has no successor. -/
+/-- Public contract for the outer loop, which advances to the next cut.
+The initial empty-calendar iteration is permitted and has no successor. -/
 structure Applied (d : Data) (p : Revision base) (xs : List Cursor) (n t : Nat)
-    (heap : Slice Cursor) (tree : Slice Overlay) (q : Nat) (r : AppliedResult) : Prop where
-  drained : Drained d xs n t heap tree q r.2.1 r.2.2 r.1.val
-  leaves : ∀ i, i < n → view r.2.2 (address (cursor xs i)) = (d.entry xs i).traj t
-  clusters : ∀ i, i < n → view r.2.2 (2 * topSlot xs i + 1) =
-    p.charge t (d.entry xs i).catalyst
+    (heap : Slice Cursor) (tree : Slice Overlay) (r : AppliedResult) : Prop where
+  drained : Drained d xs n t heap tree r.2.1 r.2.2 r.1.val
   aggregate : withBase base (root n (view r.2.2)) = p.aggregate t
   done : r.1.val = 0 → ∀ u ∈ p.cuts, u ≤ t
   next : 0 < r.1.val → NextCut p t (keyAt r.2.1.val 0) ∧
@@ -1209,13 +1129,11 @@ theorem apply_at_spec (d : Data) (hf : d.Flat) (p : Revision base)
     (heap : Slice Cursor) (tree : Slice Overlay) (pending : Std.Usize) (now : Millis)
     (start : Sweep d xs n now.val now.val heap tree pending.val) :
     risk_calendar.apply_at d.steps heap tree pending now ⦃ r =>
-      Applied d p xs n now.val heap tree pending.val r ⦄ := by
+      Applied d p xs n now.val heap tree r ⦄ := by
   unfold risk_calendar.apply_at
   refine WP.spec_mono (apply_at_loop_spec d hf p xs n lay heap tree pending now start) ?_
   intro r hr
-  obtain ⟨leaves, clusters, aggregate⟩ := hr.sweep.resolved lay hf
-  exact ⟨hr, leaves, clusters, aggregate, hr.sweep.last_cut lay hf,
-    hr.sweep.next_cut lay hf⟩
+  exact ⟨hr, hr.sweep.resolved lay hf, hr.sweep.last_cut lay hf, hr.sweep.next_cut lay hf⟩
 
 /-- The exact conditional root read used by `publish_pass_loop1.body`.
 The empty calendar does not read a tree cell. -/

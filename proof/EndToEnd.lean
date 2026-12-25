@@ -44,6 +44,15 @@ theorem install_fresh (h : Represents original x.book m) (hv : ValidSchedule x)
   | Installed => exact ⟨z, he, a.installed.1⟩
   | Replay | Stale | Conflict | Invalid => simp [decision] at hd
 
+/-- A maker built on a new book satisfies the hypotheses of the theorems below,
+for any position, windows and local limits. -/
+theorem fresh_maker (N : Std.Usize) (position : Std.I64) (w : Windows) (loc : Overlay) :
+    ∃ (b : Book N) (z : Maker N) (m : Image), Book.new N position = ok b ∧
+      Maker.new b w loc = ok z ∧ Represents z.windows.buf.val z.book m ∧ ValidSchedule z := by
+  obtain ⟨b, _, hb, rep, _⟩ := BookProof.new_spec N position w.buf.val
+  obtain ⟨z, hz, _, hw, _, _, _, hr, hv⟩ := returns (InstallProof.new_spec rep w loc)
+  exact ⟨b, z, _, hb, hz, hw ▸ hr, hv⟩
+
 variable (d : CalendarInput.Data) (b : CentiBp) (heap : Slice Cursor)
   (tree : Slice Overlay) (out : Slice Segment)
 

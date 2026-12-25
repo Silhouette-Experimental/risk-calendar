@@ -10,7 +10,7 @@ use maker_risk::{
 };
 
 /// One complete report. Installation validates the borrowed schedule once.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct Report<'a> {
     pub revision: u64,
     pub segments: &'a [Segment],
