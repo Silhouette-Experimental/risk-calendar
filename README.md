@@ -1,42 +1,34 @@
 # risk-calendar
 
-Event risk calendar publisher for the maker risk kernel.
+`risk-calendar` compiles one asset's scheduled event occurrences into a compressed [`maker-risk`](https://github.com/Silhouette-Experimental/risk-kernel) trajectory.
 
-This repository holds the event risk calendar service: it publishes overlays
-from event announcements (FOMC, earnings, etc.), installs published reports
-through serialized handoff, and settles quotes against them. It depends on the
-[`maker-risk`](https://github.com/Silhouette-Experimental/risk-kernel) kernel for
-the overlay algebra and reservation book, but is otherwise self-contained: its
-own models, Aeneas proofs, Rust implementation, tests, documentation and
-example.
+At each instant, the publisher takes the minimum of the four caps across active occurrences, the largest distance increase within each catalyst cluster, and the capped sum (`add_excess`, saturating at `u64::MAX` centi-bp with `Unbounded` absorbing) across distinct clusters above the common base floor. Caller-supplied scratch slices bound memory in `O(m)` without heap allocation, and `output` is untouched on error.
+
+The optional `handoff` feature exposes `risk_calendar::handoff`—a generic report-installation, compatibility-scan, and serialized-handoff adapter over `maker_risk::Book` (isolated behind a feature flag pending upstream migration to `risk-kernel`).
 
 ## Layout
 
-| Folder | Contents |
+| Path | Contents |
 | --- | --- |
-| `core/` | The `risk-calendar-core` Rust crate: publisher, heap, and `BoundCombine` |
-| `core/model/lean/` | Standalone Lean model (`RiskCalendar`) |
-| `core/proof/` | Aeneas proofs that the core Rust matches the model |
-| `core/scripts/` | `extract.sh`, which translates the core Rust to Lean |
-| `core/tests/` | Rust integration and property tests for the publisher |
-| `service/` | The `risk-calendar-service` Rust crate: report installation, handoff and lifecycle |
-| `service/proof/` | Aeneas proofs that the service Rust matches `Risk.Operations` |
-| `service/scripts/` | `extract.sh`, which translates the service Rust to Lean |
-| `service/examples/event_risk/` | End-to-end example through publisher, handoff and kernel checks |
-| `service/tests/` | Rust tests for handoff, lifecycle and transport |
-| `docs/` | `event-risk-trajectories.typ` and related notes |
+| `src/lib.rs`, `src/heap.rs` | Verified calendar publisher (`publish`, `add_excess`) and indexed min-heap |
+| `src/handoff.rs` | Optional `handoff` feature: `Maker`, `Report`, compatibility scan, and settlement |
+| `examples/event_risk.rs` | Canonical end-to-end example through `publish`, `Maker::install`, and `Maker::handoff` |
+| `tests/` | Publisher oracle/boundary suite (`event_calendar`, `excess`) and handoff suites |
+| `docs/event-risk-trajectories.typ` | Normative mathematical specification (Definitions E1–E3) |
+| `docs/verification-matrix.md` | Theorem-to-Rust-to-CI traceability and external assumptions |
+| `model/lean/` | Standalone Lean 4 specification (`RiskCalendar.Events`) |
+| `proof/` | Aeneas Rust-to-Lean refinement proofs and `Axioms.lean` transitive gate |
+| `scripts/` | `extract.sh` (Charon + Aeneas translation) and `check-pins.sh` |
 
 ## Local checks
 
 | Check | Command |
 | --- | --- |
-| Rust suite | `cargo test --locked` |
-| Clippy | `cargo clippy --locked --all-targets -- -D warnings` |
+| Kernel & toolchain pins | `scripts/check-pins.sh` |
 | Format | `cargo fmt --check` |
-| Event risk example | `cargo run -p risk-calendar-service --locked --example event_risk` |
-| Calendar model | `cd core/model/lean && lake build --wfail` |
-| Calendar proofs | `cd core/proof && lake exe cache get && lake build --wfail` |
-| Service proofs | `cd service/proof && lake exe cache get && lake build --wfail` |
-
-To regenerate the Lean translation, set `AENEAS_DIR` to an unpacked Aeneas
-release and run `core/scripts/extract.sh` and `service/scripts/extract.sh`.
+| Clippy | `cargo clippy --locked --all-targets --all-features -- -D warnings` |
+| Rust tests | `cargo test --locked --all-targets --all-features` |
+| Example | `cargo run --locked --features handoff --example event_risk` |
+| Typst note | `typst compile docs/event-risk-trajectories.typ output/event-risk-trajectories.pdf` |
+| Lean model | `cd model/lean && lake build --wfail` |
+| Aeneas refinement & axiom audit | `AENEAS_DIR=/path/to/aeneas scripts/extract.sh && cd proof && lake exe cache get && lake build --wfail` |

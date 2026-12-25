@@ -1,9 +1,37 @@
-[workspace]
-members = ["core", "service"]
-resolver = "2"
-
-[workspace.package]
+[package]
+name = "risk-calendar"
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.100"
 publish = false
+
+[features]
+default = []
+handoff = []
+
+[dependencies]
+maker-risk = { git = "https://github.com/Silhouette-Experimental/risk-kernel.git", rev = "86c36ee39fa428a9c953f93ff6cfc0efa7b83480" }
+
+[[example]]
+name = "event_risk"
+path = "examples/event_risk.rs"
+required-features = ["handoff"]
+test = true
+
+[[test]]
+name = "handoff"
+required-features = ["handoff"]
+
+[[test]]
+name = "event_lifecycle"
+required-features = ["handoff"]
+
+[[test]]
+name = "transport"
+required-features = ["handoff"]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+wildcard_enum_match_arm = "deny"
