@@ -1,4 +1,4 @@
-//! Run `cargo run --example event_risk` from the repository root.
+//! Run `cargo run --features handoff --example event_risk` from the repository root.
 //! Times are milliseconds from the start of the example. `CentiBp(500)` is 5 bp.
 
 use maker_risk::Bound::{Finite, Unbounded};

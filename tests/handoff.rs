@@ -457,3 +457,35 @@ fn an_inherited_position_restricts_either_side_and_only_closes_reduce_it() {
         assert!(m.handoff(now, close(side, 1)).unwrap().is_some());
     }
 }
+
+#[test]
+fn rebuilding_from_the_live_book_frees_both_schedule_buffers() {
+    let now = Millis(0);
+    let windows = Windows {
+        ahead: now,
+        buf: now,
+    };
+    let mut m = maker::<1>(0, 0, 0);
+    assert_eq!(m.install(now, report(1, &OPEN)), Decision::Installed);
+    let id = m.handoff(now, quote(Buy, 1, 0, 3)).unwrap().unwrap();
+    let mut book = m.into_book();
+
+    // A rejected report leaves the old one serving, so the spare buffer is
+    // known only at run time.
+    let (mut revision, mut serving, mut spare) = (1, OPEN, OPEN);
+    for offered in [2, 1, 3, 1] {
+        let mut m = Maker::new(book, windows, Overlay::FREE);
+        let current = report(revision, &serving);
+        assert_eq!(m.install(now, current), Decision::Installed);
+        spare[0] = at(0, floor(offered));
+        let decision = m.install(now, report(offered, &spare));
+        book = m.into_book();
+        if decision == Decision::Installed {
+            revision = offered;
+            std::mem::swap(&mut serving, &mut spare);
+        }
+    }
+    assert_eq!((revision, serving[0]), (3, at(0, floor(3))));
+    book.apply(id, drop_step(Buy, Kind::Quote, 1)).unwrap();
+    assert_eq!(book.ledger().live(), 0);
+}

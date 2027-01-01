@@ -95,7 +95,7 @@ In the Aeneas bridge, `Calendar.publish_success` states that valid flat input wi
   The trajectory $f_e : NN arrow.r D$ gives the adjustment for event $e$ at each millisecond $tau$. It changes value finitely often. An adjustment $a = (L, G, M, V, x)$ contains four caps and an increase $x = Delta d$ above the base floor $d_0$. Outside its risk window, the event contributes $z = (oo, oo, oo, oo, 0)$.
 ]
 
-The caps limit position, total resting quote size, individual order size and quote validity. Each takes values in $NN_oo = NN union {oo}$. We measure distances in hundredths of a basis point and display examples in bp. For a fixed finite ceiling $U in NN$, the base $d_0 in [0,U]$ is finite and each increase $x$ lies in $D_U = {0, ..., U} union {oo}$, with $oo$ strictly greater than $U$; write $D = NN_oo^4 times D_U$. Write $a subset.eq.sq b$ when $b$ is at least as restrictive as $a$ in every field.
+The caps limit position, total resting quote size, individual order size and quote validity. Each takes values in $NN_oo = NN union {oo}$. We measure distances in hundredths of a basis point and display examples in bp. For a fixed finite ceiling $U in NN$, the base $d_0 in {0, ..., U}$ is finite and each increase $x$ lies in $D_U = {0, ..., U} union {oo}$, with $oo$ strictly greater than $U$; write $D = NN_oo^4 times D_U$. Write $a subset.eq.sq b$ when $b$ is at least as restrictive as $a$ in every field.
 
 == Intra-cluster join
 
@@ -129,7 +129,7 @@ Store each occurrence as a non-empty finite list of pairs $(t_i,a_i)$ with $t_0 
 
 == FOMC and OPEC <worked>
 
-The decision and press conference belong to one FOMC meeting. Add the larger of their two increases to the OPEC increase and the 5 bp base. All four caps stay fixed. The times below are in seconds.
+The decision and press conference belong to one FOMC meeting. Add the larger of their two increases to the OPEC increase and the 5 bp base, with $U >= 20$ bp. All four caps stay fixed. The times below are in seconds.
 
 // Each row gives (start time, excess in bp). The figure and the published list
 // below use the same breakpoints, including simultaneous changes at 40 s.
@@ -256,7 +256,7 @@ $ Adm(o union.sq C,s,c) ==> Adm_t(view,s,c) ==> Adm_t(f_calendar,s,c) ==> forall
 == Quote expiry at a change in limits
 
 #example("FOMC and OPEC at 23 s")[
-  In @worked the calendar floor rises from 15 to 20 bp at 25 s. At 23 s the maker proposes a quote 18 bp from the reference price. The guard requires 17 bp and settlement can take a second.
+  In @worked the calendar floor rises from 15 to 20 bp at 25 s. At 23 s the maker proposes a quote 18 bp from the reference price. The guard requires 17 bp and settlement can take a second. All other checks pass.
 
   #table(columns: (auto, auto, 1fr, 1fr, auto),
     hdr[Validity][Window (s)][Calendar floor][With guard][Result], rule,
@@ -274,7 +274,7 @@ For each source and asset, install a complete valid report atomically only at a 
 
 Suppose the forecast horizon covers the instants checked. `Maker::install` rejects a report stamped 20 s at 19.999 s as a future publication. Installed at 20 s with a 30 s lease, it remains current through 50 s, even if replayed at 45 s. At 50.001 s the maker also applies the fallback. If the report allows 40 lots, a fallback of 60 leaves the band at 40. A fallback of 20 cuts it to 20.
 
-Limits loosen only at a scheduled step or through a newer, looser report. A delayed recovery requires a revised schedule. An open-ended event stays tight until its source publishes recovery. E3 covers the installed revision. Coverage of a missed tightening requires T5′ in section 6.2 of _Risk Overlay Algebra_.
+Scheduled limits loosen only at a step or through a newer, looser report. The limits in force can also loosen when a newer report lifts an expired fallback: above, a fresh 35-lot report raises the band from 20 to 35, although the expired report allowed 40. A delayed recovery requires a revised schedule. An open-ended event stays tight until its source publishes recovery. E3 covers the installed revision. Coverage of a missed tightening requires T5′ in section 6.2 of _Risk Overlay Algebra_.
 
 #pagebreak()
 = Admission across revisions
@@ -305,7 +305,7 @@ T4 part 5 starts with no pending quotes. At installation or recheck time $u$, ch
   Two live, unfilled quotes of 4 lots each meet $G(u) = 8$. Both deadlines reach the next millisecond, one exactly at $u+1$. Both quotes could still be pending then, so $4+4 = 8 > G(u+1) = 5$. The revision is incompatible even though each quote fits alone.
 ]
 
-Under A2 the first check alone extends T4 part 5 to this book. Old survivors' remainders can only decrease. With the report, other limits and mode fixed, new issues check current views at least as restrictive as the trajectory viewed at $u$. The latest surviving new quote counted every other surviving quote at issue, as in T4 part 5(b).
+Under A2 the first check alone extends T4 part 5 to this book. Old survivors' remainders can only decrease. Until the next check, the report and local limits stay fixed. The mode can only tighten, and so can the view of a given instant, because lease expiry only adds the fallback (upstream `Report.effective_mono`). New issues therefore check limits at least as restrictive as the trajectory viewed at $u$. The latest surviving new quote counted every other surviving quote at issue, as in T4 part 5(b).
 
 `EndToEnd.normal_trace_bounds` starts when installation or recheck yields `Normal`, even with a nonempty book. Each `Lifecycle.Trace` fixes the report, local limits and windows, though expiry can restrict the maker. Bounds use the view at $u$; the band guarantee ends at $u + Phi$.
 
