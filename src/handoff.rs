@@ -31,6 +31,9 @@ pub enum Decision {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
+    /// The last compatibility check passed. It covers the band only through
+    /// `Windows::ahead`, so a later step can leave the book outside the band
+    /// while the mode stays `Normal`. Each handoff checks the current limits.
     Normal,
     Restricted,
     Suspended,
@@ -245,6 +248,14 @@ impl<'a, const N: usize> Maker<'a, N> {
         self.mode
     }
 
+    /// Release the schedule buffers lent to `install` and keep the live book for
+    /// a new maker. That maker starts without a report and is not suspended, so
+    /// reinstall the current report and repeat any suspension.
+    #[must_use]
+    pub fn into_book(self) -> Book<N> {
+        self.book
+    }
+
     /// A newer valid report takes effect even if the book is incompatible.
     /// No other decision changes the report, lease, mode or reservations.
     #[must_use]
@@ -316,8 +327,9 @@ impl<'a, const N: usize> Maker<'a, N> {
     /// Check and reserve at the actual serialized handoff, not at proposal time.
     /// The result identifies a reservation, not permission to send later.
     /// An uncertain send retains that reservation and its original deadline.
-    /// If a live lease lapses with outstanding reservations, normal issues
-    /// require a fresh compatibility check under the fallback.
+    /// The first commitment attempt after a live lease lapses restricts the maker
+    /// if reservations are outstanding or the position is outside the fallback
+    /// band. Normal issues then require a fresh compatibility check.
     pub fn handoff(&mut self, now: Millis, action: Action) -> Result<Option<Id>, AdmitError> {
         let (applied, limits) = match (action, self.installed) {
             (Action::CancelQuote | Action::CancelOrders, _) => return Ok(None),

@@ -785,9 +785,10 @@ private def exampleInput : Input Bool Unit Bool 1200 500 :=
   ⟨[exampleEvent false, exampleEvent true], by decide, by decide⟩
 
 /-- Two distinct catalysts each require 10 bp alone. The capped combined floor is 12 bp,
-so an 11 bp quote passes both individual timed checks and fails the calendar. -/
+so an 11 bp quote passes both individual timed checks and fails the calendar. An empty
+calendar would pass the individual checks vacuously, so the statement excludes it. -/
 theorem converse_fails :
-    ∃ (p : Input Bool Unit Bool 1200 500) (s : State) (c : Commit),
+    ∃ (p : Input Bool Unit Bool 1200 500) (s : State) (c : Commit), p.events ≠ [] ∧
       (∀ e ∈ p.events, AdmAt (solo 1200 500 e.traj) 0 1 0 s c) ∧
         ¬ AdmAt (eval p.publish) 0 1 0 s c := by
   let s : State := ⟨0, 0, 0, 0, 0⟩
@@ -802,7 +803,7 @@ theorem converse_fails :
       exact congrArg (stack 1200 { free with dist := .fin 500 }) hr
     rw [hs]
     exact ⟨fun _ _ _ => ok.1, fun _ _ _ => ok.2⟩
-  refine ⟨exampleInput, s, c, ?_, ?_⟩
+  refine ⟨exampleInput, s, c, by simp [exampleInput], ?_, ?_⟩
   · intro e he
     simp [exampleInput] at he
     rcases he with rfl | rfl
