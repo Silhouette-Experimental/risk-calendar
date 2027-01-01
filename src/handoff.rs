@@ -314,10 +314,11 @@ impl<'a, const N: usize> Maker<'a, N> {
     /// The first attempt after a live lease lapses restricts the maker if
     /// reservations are outstanding or the position is outside the fallback
     /// band. Normal issues then require a fresh compatibility check.
+    /// Without a report, or while suspended, every action is refused with
+    /// `Refusal::Clip`; `installed` and `mode` show the cause.
     pub fn handoff(&mut self, now: Millis, action: Action) -> Result<(Admitted, Id), AdmitError> {
         let source = match self.installed {
             Some((_, source)) if self.mode != Mode::Suspended => source,
-            // `Overlay::TOP` applies, and its zero clip refuses every size.
             _ => return Err(AdmitError::Refused(Refusal::Clip)),
         };
         if self.watch_expiry && !lease_live(&source, now) {

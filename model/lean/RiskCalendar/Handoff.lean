@@ -194,7 +194,9 @@ theorem Permitted.start (run : Star NoRecheck m n) (h : Permitted n s c) : Permi
 /-! ## Runs between scans -/
 
 /-- The final check and reservation are one step. `release` requires a confirmed
-fill or drop; a cancellation request is not a release. The tick premise is external A2. -/
+fill or drop; a cancellation request is not a release. The tick premise is external A2.
+The control is fixed: `issue` leaves out `prepare`, so once a lease has lapsed it may allow
+what a handoff refuses. By `Permitted.start` it still covers every issue a handoff makes. -/
 inductive Step (m : Control) (other : Traj) (cap ahead buf : Nat) :
     Nat × Book → Nat × Book → Prop
   | issue (t : Nat) (b : Book) (i : Nat) (c : Commit) :

@@ -172,6 +172,14 @@ theorem handoff_blocked (x : Maker N) (now : Millis) (act : Action)
     | none => simp [Maker.handoff, hi]
     | some p => obtain ⟨_, _⟩ := p; simp [Maker.handoff, hi, active_test, hs, toMode]
 
+abbrev Reply := core.result.Result (Admitted × book.Id) book.AdmitError
+
+/-- The kernel call an active handoff makes once the expiry check has set the mode to `md`. -/
+def activeReserve (x : Maker N) (s : Source) (md : Mode) (act : Action) (now : Millis) :
+    Result (Reply × book.Book N 1#usize) := do
+  let loc ← (if toMode md = .restricted then Overlay.join x.local reducingLimits else ok x.local)
+  book.Book.reserve x.book (Array.make 1#usize [s]) loc act now
+
 /-- An active handoff passes the kernel limits that admit exactly the eligible commitments. -/
 private theorem active_spec (h : Represents x.book m) (hv : ValidSchedule x) (now : Millis)
     (hc : commitment_of act = ok c) {revision : Std.U64} {s : Source}
@@ -179,6 +187,7 @@ private theorem active_spec (h : Represents x.book m) (hv : ValidSchedule x) (no
     ∃ md watch limits,
       control { x with mode := md, watch_expiry := watch } = afterWatch x m now ∧
       (Allowed limits x.book c ↔ Eligible x m now c) ∧
+      activeReserve x s md act now = book.Book.reserve_under x.book limits act now ∧
       Maker.handoff x now act = (do
         let (r, b) ← book.Book.reserve_under x.book limits act now
         ok (r, { x with book := b, mode := md, watch_expiry := watch })) := by
@@ -186,7 +195,7 @@ private theorem active_spec (h : Represents x.book m) (hv : ValidSchedule x) (no
   obtain ⟨loc, el, hl⟩ := guarded_spec md x.local m.book.state (toCommit c)
   obtain ⟨limits, er, ha⟩ := BookProof.reserve_spec x.book (Array.make 1#usize [s])
     (by simpa using hv revision s hi) loc act now
-  refine ⟨md, watch, limits, hp, ?_, ?_⟩
+  refine ⟨md, watch, limits, hp, ?_, ?_, ?_⟩
   · have hview := ha c hc m.book.state
     simp only [Array.make_val, List.mem_singleton, forall_eq] at hview
     rw [Allowed, h.ledger, Eligible, ← hp]
@@ -200,6 +209,7 @@ private theorem active_spec (h : Represents x.book m) (hv : ValidSchedule x) (no
       obtain rfl : report revision s = r := by simpa [control, hi] using hr
       obtain ⟨hsrc, hloc⟩ := (Risk.admAt_join ..).mp fits
       exact ⟨hz, hview.mpr ⟨(hl.mpr ⟨⟨hz, (admAt_const ..).mp hloc⟩, guard⟩).2, hsrc⟩⟩
+  · simp only [activeReserve, el, bind_ok, er]
   · simp only [Maker.handoff, hi, active_test, bind_ok, decide_eq_true_eq, ite_eq_left hs,
       restricted_test]
     change Aeneas.Std.bind (observe x s now) _ = _
@@ -209,8 +219,6 @@ private theorem active_spec (h : Represents x.book m) (hv : ValidSchedule x) (no
     rw [el, bind_ok, er]
 
 /-! ## Exact reservation and refusal outcomes -/
-
-abbrev Reply := core.result.Result (Admitted × book.Id) book.AdmitError
 
 /-- The returned token names the admitted action, and the ID its reservation. -/
 def Outcome (x : Maker N) (m : Image) (now : Millis) (act : Action) (c : Commitment)
@@ -226,17 +234,16 @@ def Outcome (x : Maker N) (m : Image) (now : Millis) (act : Action) (c : Commitm
       book.Book.get b id = ok (some (issued id c now d))
 
 /-- The mode and watch are committed even when reservation fails. The report,
-local overlay and windows are never changed by a handoff. While the maker is active the
-reply, including its reason, is the kernel's under limits that allow exactly the eligible. -/
+local overlay and windows are never changed by a handoff. While the maker is active, the
+reply and book are exactly those of `activeReserve`; `handoff_blocked` covers the rest. -/
 structure Attempt (x : Maker N) (m : Image) (now : Millis) (act : Action)
     (c : Commitment) (r : Reply) (z : Maker N) : Prop where
   windows : z.book.windows = x.book.windows
   local_eq : z.local = x.local
   installed : z.installed = x.installed
   control_eq : control z = afterWatch x m now
-  reserve : x.installed ≠ none → x.mode ≠ .Suspended → ∃ limits,
-    (Allowed limits x.book c ↔ Eligible x m now c) ∧
-      book.Book.reserve_under x.book limits act now = ok (r, z.book)
+  reserve : ∀ rev s, x.installed = some (rev, s) → x.mode ≠ .Suspended →
+    activeReserve x s z.mode act now = ok (r, z.book)
   outcome : Outcome x m now act c r z.book
 
 theorem handoff_spec (h : Represents x.book m) (hv : ValidSchedule x)
@@ -253,19 +260,22 @@ theorem handoff_spec (h : Represents x.book m) (hv : ValidSchedule x)
       rcases hb with hn | hn <;> simp [control, hn, toMode] at hs hi
     rw [handoff_blocked x now act hb]
     exact (WP.spec_ok _).mpr
-      ⟨rfl, rfl, rfl, hp.symm, fun hi hs => (hb.elim hi hs).elim, rfl, fun hc => bad hc.1,
-        by simp [bad]⟩
+      ⟨rfl, rfl, rfl, hp.symm, fun _ _ hi hs => (hb.elim (by simp [hi]) hs).elim,
+        rfl, fun hc => bad hc.1, by simp [bad]⟩
   obtain ⟨hi, hs⟩ := not_or.mp hb
   obtain ⟨⟨revision, s⟩, hi⟩ := Option.ne_none_iff_exists'.mp hi
   have hs : toMode x.mode ≠ .suspended := by cases hm : x.mode <;> simp [hm, toMode] at hs ⊢
-  obtain ⟨md, watch, limits, hp, he, hr⟩ := active_spec h hv now hc hi hs
+  obtain ⟨md, watch, limits, hp, he, call, hr⟩ := active_spec h hv now hc hi hs
   have finish {r : Reply} {b : book.Book N 1#usize}
       (hk : book.Book.reserve_under x.book limits act now = ok (r, b))
       (hw : b.windows = x.book.windows) (ho : Outcome x m now act c r b) :
       Maker.handoff x now act ⦃ p => Attempt x m now act c p.1 p.2 ⦄ := by
     rw [hr, hk, bind_ok]
     refine (WP.spec_ok _).mpr ?_
-    exact ⟨hw, rfl, rfl, hp, fun _ _ => ⟨limits, he, hk⟩, ho⟩
+    refine ⟨hw, rfl, rfl, hp, ?_, ho⟩
+    intro rev' s' hi' _
+    cases Option.some.inj (hi.symm.trans hi')
+    exact call.trans hk
   rcases BookProof.reserve_under_spec h limits act now hc with
     ⟨hn, reason, _, hk⟩ | ⟨hok, hk⟩
   · have bad := mt he.mpr hn
