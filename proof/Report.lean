@@ -2,7 +2,7 @@ import Schedule
 import Support
 
 open Aeneas Aeneas.Std Result Support
-open maker_risk maker_risk.schedule maker_risk.risk_calendar Bridge Schedule
+open risk_kernel risk_kernel.schedule risk_kernel.risk_calendar Bridge Schedule
 
 namespace ReportProof
 

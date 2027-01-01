@@ -6,7 +6,7 @@ open Aeneas Aeneas.Std Result Support RiskCalendar.Events
 
 namespace CalendarSweep
 
-open maker_risk maker_risk.schedule maker_risk.risk_calendar maker_risk.risk_calendar.heap CalendarInput CalendarTree
+open risk_kernel risk_kernel.schedule risk_kernel.risk_calendar risk_kernel.risk_calendar.heap CalendarInput CalendarTree
 
 /-! The layout is immutable. Heap positions change during the sweep, but the
 pair of assigned leaves continues to identify the original layout row. -/

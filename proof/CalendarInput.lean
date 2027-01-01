@@ -6,7 +6,7 @@ open Aeneas Aeneas.Std Result Support RiskCalendar.Events
 
 namespace CalendarInput
 
-open maker_risk maker_risk.schedule maker_risk.risk_calendar maker_risk.risk_calendar.heap
+open risk_kernel risk_kernel.schedule risk_kernel.risk_calendar risk_kernel.risk_calendar.heap
 
 abbrev Event := RiskCalendar.Events.Event Nat Nat Nat
 abbrev Revision (base : Nat) := RiskCalendar.Events.Input Nat Nat Nat U64.max base

@@ -6,7 +6,7 @@ open Aeneas Aeneas.Std Result Support
 
 namespace CalendarTree
 
-open Bridge maker_risk maker_risk.schedule
+open Bridge risk_kernel risk_kernel.schedule
 
 /-- The distance field of an adjustment is an increase, not an absolute floor. -/
 def adjustment (s : risk_calendar.AdjustmentStep) : Risk.Overlay :=

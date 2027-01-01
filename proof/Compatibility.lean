@@ -3,7 +3,7 @@ import Schedule
 import Support
 
 open Aeneas Aeneas.Std Result ControlFlow Support
-open maker_risk maker_risk.schedule maker_risk.book maker_risk.risk_calendar.handoff
+open risk_kernel risk_kernel.schedule risk_kernel.book risk_kernel.risk_calendar.handoff
 open Bridge BookProof Schedule
 
 namespace Compatibility
@@ -12,15 +12,15 @@ namespace Compatibility
 reservations in issue order. A prefix below means a prefix of slot numbers,
 not a prefix of the image list. -/
 
-variable {N : Std.Usize} {b : Book N} {m : Image} {original : Nat}
+variable {N : Std.Usize} {b : Book N 1#usize} {m : Image}
 
-private theorem slot_lt (h : Represents original b m) {e : Entry} (he : e ∈ m.live) :
+private theorem slot_lt (h : Represents b m) {e : Entry} (he : e ∈ m.live) :
     e.id.slot.val < N.val := by
   by_contra hn
   have hr := (h.entry_at_iff e.id.slot e).mpr ⟨he, rfl⟩
   simp [entry_at_outside b e.id.slot (Nat.le_of_not_gt hn)] at hr
 
-private theorem slot_iff (h : Represents original b m) {i : Std.Usize} {o : Option Entry}
+private theorem slot_iff (h : Represents b m) {i : Std.Usize} {o : Option Entry}
     (hr : Book.entry_at b i = ok o) (e : Entry) :
     o = some e ↔ e ∈ m.live ∧ e.id.slot.val = i.val := by
   have he := h.entry_at_iff i e
@@ -37,7 +37,7 @@ private theorem before_zero (m : Image) (P : Entry → Prop) : Before m (0#usize
   intro e _ he
   scalar_tac
 
-private theorem before_next (h : Represents original b m) {i : Std.Usize} {o : Option Entry}
+private theorem before_next (h : Represents b m) {i : Std.Usize} {o : Option Entry}
     (hr : Book.entry_at b i = ok o) (P : Entry → Prop) :
     Before m (i.val + 1) P ↔ Before m i.val P ∧ Here o P := by
   constructor
@@ -51,92 +51,62 @@ private theorem before_next (h : Represents original b m) {i : Std.Usize} {o : O
     · exact hp e he hl
     · exact hc e ((slot_iff h hr e).mpr ⟨he, by omega⟩)
 
-private theorem before_end (h : Represents original b m) {i : Std.Usize} (hi : ¬ i < N)
+private theorem before_end (h : Represents b m) {i : Std.Usize} (hi : ¬ i < N)
     (P : Entry → Prop) : Before m i.val P ↔ ∀ e ∈ m.live, P e := by
   have hn : N.val ≤ i.val := by scalar_tac
   exact ⟨fun hp e he => hp e he (Nat.lt_of_lt_of_le (slot_lt h he) hn),
     fun hp e he _ => hp e he⟩
 
-/-! ## Original deadlines -/
+/-! ## Stored deadlines -/
 
-/-- The requested buffer need not be the one used to establish `Represents`.
-Check the stored deadline rather than assigning a new lifetime. -/
-def InTime (start buf : Nat) (e : Entry) : Prop :=
-  e.issued_at.val ≤ start ∧ start ≤ e.deadline.val ∧ Deadline buf e
+def InTime (start : Nat) (e : Entry) : Prop :=
+  e.issued_at.val ≤ start ∧ start ≤ e.deadline.val
 
-def Dated (m : Image) (start buf : Nat) : Prop :=
-  ∀ e ∈ m.live, InTime start buf e
+def Dated (m : Image) (start : Nat) : Prop :=
+  ∀ e ∈ m.live, InTime start e
 
 /-- The greatest of the start and all stored deadlines, including closes. -/
 def Latest (m : Image) (start last : Nat) : Prop :=
   ∀ x, last ≤ x ↔ start ≤ x ∧ ∀ e ∈ m.live, e.deadline.val ≤ x
 
-private theorem expected_deadline (e : Entry) (beta : Millis) :
-    ∃ x d : Std.U128,
-      (core.convert.num.FromU128U64.from e.issued_at +
-        core.convert.num.FromU128U64.from (validity e.commitment.terms) :
-          Result Std.U128) = ok x ∧
-      (x + core.convert.num.FromU128U64.from beta : Result Std.U128) = ok d ∧
-      d.val = e.issued_at.val + (toCommit e.commitment).ttl + beta.val := by
-  have h1 : (core.convert.num.FromU128U64.from e.issued_at +
-      core.convert.num.FromU128U64.from (validity e.commitment.terms) : Result Std.U128)
-      ⦃ x => x.val = e.issued_at.val + (validity e.commitment.terms).val ⦄ := by step*
-  obtain ⟨x, hx, hv⟩ := returns h1
-  have h2 : (x + core.convert.num.FromU128U64.from beta : Result Std.U128)
-      ⦃ d => d.val = x.val + beta.val ⦄ := by step*
-  obtain ⟨d, hd, he⟩ := returns h2
-  have ht : (validity e.commitment.terms).val = (toCommit e.commitment).ttl := by
-    cases hk : e.commitment.terms <;>
-      simp [validity, toCommit, toKind, Risk.Commit.ttl, hk]
-  exact ⟨x, d, hx, hd, by rw [he, hv, ht]⟩
-
 private theorem deadline_step {i j : Std.Usize} {o : Option Entry}
     (hi : i < N) (hr : Book.entry_at b i = ok o)
-    (hj : (i + 1#usize : Result Std.Usize) = ok j)
-    (start last : Std.U128) (beta : Millis) :
-    (¬ Here o (InTime start.val beta.val) ∧
-      latest_deadline_loop.body b start beta last i = ok (done none)) ∨
-    ∃ z : Std.U128, latest_deadline_loop.body b start beta last i =
-        ok (cont (beta, z, j)) ∧ Here o (InTime start.val beta.val) ∧
+    (hj : (i + 1#usize : Result Std.Usize) = ok j) (start last : Std.U128) :
+    (¬ Here o (InTime start.val) ∧
+      latest_deadline_loop.body b start last i = ok (done none)) ∨
+    ∃ z : Std.U128, latest_deadline_loop.body b start last i = ok (cont (z, j)) ∧
+      Here o (InTime start.val) ∧
       ∀ x, z.val ≤ x ↔ last.val ≤ x ∧ Here o (fun e => e.deadline.val ≤ x) := by
   cases o with
   | none =>
     refine .inr ⟨last, ?_, by simp [Here], by simp [Here]⟩
     simp only [latest_deadline_loop.body, ite_eq_left hi, hr, bind_ok, hj]
   | some e =>
-    obtain ⟨x, d, hx, hd, hv⟩ := expected_deadline e beta
     let issuedAt := core.convert.num.FromU128U64.from e.issued_at
-    have hbody : latest_deadline_loop.body b start beta last i =
+    have hbody : latest_deadline_loop.body b start last i =
         if issuedAt > start then ok (done none)
         else if e.deadline < start then ok (done none)
-        else if e.deadline != d then ok (done none)
-        else ok (cont (beta, if e.deadline > last then e.deadline else last, j)) := by
-      by_cases hm : e.deadline > last <;> cases hk : e.commitment.terms <;>
-        simp only [hk, validity] at hx <;>
+        else ok (cont (if e.deadline > last then e.deadline else last, j)) := by
+      by_cases hm : e.deadline > last <;>
         simp only [latest_deadline_loop.body, ite_eq_left hi, hr, bind_ok,
-          Entry.impl.issued_at, Entry.impl.deadline, Entry.impl.commitment, lift,
-          issuedAt, hk, hx, hd, hm, ite_true, ite_false, hj]
+          Entry.impl.issued_at, Entry.impl.deadline, lift, issuedAt, hm, ite_true,
+          ite_false, hj]
     have hlate : issuedAt > start ↔ start.val < e.issued_at.val := by
       dsimp only [issuedAt]
       constructor <;> intro ha <;> scalar_tac
     have hexp : e.deadline < start ↔ e.deadline.val < start.val := Iff.rfl
-    have hne : (e.deadline != d) = true ↔ e.deadline.val ≠ d.val := by
-      simp [UScalar.eq_equiv]
-    have htest : Here (some e) (InTime start.val beta.val) ↔
-        ¬ issuedAt > start ∧ ¬ e.deadline < start ∧ ¬ (e.deadline != d) = true := by
-      simp only [hlate, hexp, hne]
-      simp [Here, InTime, Deadline, hv]
+    have htest : Here (some e) (InTime start.val) ↔
+        ¬ issuedAt > start ∧ ¬ e.deadline < start := by
+      simp only [hlate, hexp]
+      simp [Here, InTime]
     rw [hbody, htest]
     by_cases ha : issuedAt > start
     · exact .inl ⟨fun h => h.1 ha, ite_eq_left ha⟩
     rw [ite_eq_right ha]
     by_cases hb : e.deadline < start
-    · exact .inl ⟨fun h => h.2.1 hb, ite_eq_left hb⟩
+    · exact .inl ⟨fun h => h.2 hb, ite_eq_left hb⟩
     rw [ite_eq_right hb]
-    by_cases hc : (e.deadline != d) = true
-    · exact .inl ⟨fun h => h.2.2 hc, ite_eq_left hc⟩
-    rw [ite_eq_right hc]
-    refine .inr ⟨_, rfl, ⟨ha, hb, hc⟩, ?_⟩
+    refine .inr ⟨_, rfl, ⟨ha, hb⟩, ?_⟩
     intro y
     by_cases hm : e.deadline > last
     · have hlt : last.val < e.deadline.val := hm
@@ -148,27 +118,26 @@ private theorem deadline_step {i j : Std.Usize} {o : Option Entry}
 
 /-- `none` observes a bad date, including an A2 failure. On success the
 returned endpoint is exact, also when there are no pending entries. -/
-theorem latest_deadline_spec (h : Represents original b m) (start : Std.U128) (beta : Millis) :
-    latest_deadline b start beta ⦃ r => match r with
-      | none => ¬ Dated m start.val beta.val
-      | some last => Dated m start.val beta.val ∧ Latest m start.val last.val ⦄ := by
+theorem latest_deadline_spec (h : Represents b m) (start : Std.U128) :
+    latest_deadline b start ⦃ r => match r with
+      | none => ¬ Dated m start.val
+      | some last => Dated m start.val ∧ Latest m start.val last.val ⦄ := by
   unfold latest_deadline latest_deadline_loop
-  apply loop.spec_decr_nat (fun x => N.val - x.2.2.val)
-    (fun ((beta', last, i) : Millis × Std.U128 × Std.Usize) =>
-      beta' = beta ∧ Before m i.val (InTime start.val beta.val) ∧
+  apply loop.spec_decr_nat (fun x => N.val - x.2.val)
+    (fun ((last, i) : Std.U128 × Std.Usize) =>
+      Before m i.val (InTime start.val) ∧
       ∀ x, last.val ≤ x ↔ start.val ≤ x ∧ Before m i.val (fun e => e.deadline.val ≤ x))
-  · rintro ⟨beta', last, i⟩ ⟨he, ha, hm⟩
-    subst beta'
+  · rintro ⟨last, i⟩ ⟨ha, hm⟩
     by_cases hi : i < N
     · obtain ⟨o, hr⟩ := entry_at_total b i
       obtain ⟨j, hj, hjv⟩ := successor hi
-      rcases deadline_step hi hr hj start last beta with ⟨hn, he⟩ | ⟨z, he, hz, hmax⟩
+      rcases deadline_step hi hr hj start last with ⟨hn, he⟩ | ⟨z, he, hz, hmax⟩
       · simp only [he, WP.spec_ok]
         intro hd
         exact hn ((before_next h hr _).mp (fun e he _ => hd e he)).2
       · simp only [he]
         apply (WP.spec_ok _).mpr
-        refine ⟨⟨rfl, ?_, ?_⟩, by scalar_tac⟩
+        refine ⟨⟨?_, ?_⟩, by scalar_tac⟩
         · rw [hjv, before_next h hr]
           exact ⟨ha, hz⟩
         · intro x
@@ -177,66 +146,9 @@ theorem latest_deadline_spec (h : Represents original b m) (start : Std.U128) (b
       refine ⟨(before_end h hi _).mp ha, ?_⟩
       intro x
       rw [hm, before_end h hi]
-  · refine ⟨rfl, before_zero _ _, ?_⟩
+  · refine ⟨before_zero _ _, ?_⟩
     intro x
     exact ⟨fun hx => ⟨hx, before_zero _ _⟩, And.left⟩
-
-/-- A mismatched slot prevents the scan from advancing past it. Earlier slots
-may also fail. No common issue buffer or ledger invariant is required. -/
-theorem latest_deadline_mismatch {slot : Std.Usize} {e : Entry}
-    (he : Book.entry_at b slot = ok (some e)) (start : Std.U128) (beta : Millis)
-    (hm : ¬ Deadline beta.val e) : latest_deadline b start beta = ok none := by
-  have hb : slot.val < N.val := by
-    by_contra hn
-    simp [entry_at_outside b slot (Nat.le_of_not_gt hn)] at he
-  have hs : latest_deadline b start beta ⦃ r => r = none ⦄ := by
-    unfold latest_deadline latest_deadline_loop
-    apply loop.spec_decr_nat (fun x => N.val - x.2.2.val)
-      (fun ((beta', _, i) : Millis × Std.U128 × Std.Usize) =>
-        beta' = beta ∧ i.val ≤ slot.val)
-    · rintro ⟨beta', last, i⟩ ⟨heq, hle⟩
-      subst beta'
-      have hi : i < N := Nat.lt_of_le_of_lt hle hb
-      obtain ⟨o, ho⟩ := entry_at_total b i
-      obtain ⟨j, hj, hjv⟩ := successor hi
-      rcases deadline_step hi ho hj start last beta with ⟨_, hd⟩ | ⟨z, hc, hz, _⟩
-      · simp only [hd]
-        exact (WP.spec_ok _).mpr rfl
-      · have hne : i.val ≠ slot.val := by
-          intro hval
-          have hi' : i = slot := by simpa [UScalar.eq_equiv] using hval
-          subst i
-          have hx : o = some e := by simpa using ho.symm.trans he
-          exact hm (hz e hx).2.2
-        simp only [hc]
-        apply (WP.spec_ok _).mpr
-        exact ⟨⟨rfl, by change j.val ≤ slot.val; omega⟩, by scalar_tac⟩
-    · exact ⟨rfl, by scalar_tac⟩
-  obtain ⟨_, hr, rfl⟩ := returns hs
-  exact hr
-
-/-- A bad stored deadline suspends before the schedule or ledger is read. -/
-theorem compatibility_mismatch {slot : Std.Usize} {e : Entry}
-    (he : Book.entry_at b slot = ok (some e)) (loc : Overlay) (s : Source)
-    (now : Millis) (w : Windows) (hm : ¬ Deadline w.buf.val e) :
-    compatibility b loc s now w = ok .Suspended := by
-  simp only [compatibility, lift, bind_ok,
-    latest_deadline_mismatch he (core.convert.num.FromU128U64.from now) w.buf hm]
-
-/-- A successful scan makes the book representation valid for the requested
-buffer. A different buffer is harmless only if there are no affected entries. -/
-private theorem rebuffer (h : Represents original b m) {start buf : Nat}
-    (hd : Dated m start buf) : Represents buf b m := by
-  refine ⟨⟨h.layout.unique, h.layout.count, h.layout.cover, ?_⟩, h.head, h.ledger, h.fits⟩
-  rintro ⟨i, s⟩ hx
-  obtain ⟨hl, hi, hr, hg⟩ := h.layout.cell (i, s) hx
-  refine ⟨hl, hi, hr, ?_⟩
-  cases s with
-  | Free | Retired => exact hg
-  | Pending e =>
-    have he : Book.entry_at b i = ok (some e) :=
-      entry_at_read (b := b) (s := .Pending e) hi hr
-    exact ⟨⟨hg.1.1, (hd e ((h.entry_at_iff i e).mp he).1).2.2⟩, hg.2⟩
 
 /-! ## Gross and original terms at one instant -/
 
@@ -317,7 +229,7 @@ private theorem scanned_le_total (t i : Nat) (es : List Entry) :
         toCommit, toKind, hk, Risk.total] <;>
       (repeat' split) <;> omega
 
-private theorem scanned_bound (h : Represents original b m) (t i : Nat) :
+private theorem scanned_bound (h : Represents b m) (t i : Nat) :
     scanned t i m.live ≤ U64.max := by
   have hs : toState b.ledger = Risk.Operations.aggregate m.pos (m.live.map toPending) := h.ledger
   have ht := Risk.Operations.aggregate_live m.pos (m.live.map toPending)
@@ -401,7 +313,7 @@ private theorem survivor_step {i j : Std.Usize} {o : Option Entry}
 
 /-- The scan sums all surviving quote remainders. It checks the original
 clip on either kind, and validity and distance only on quotes. -/
-theorem survivors_fit_spec (h : Represents original b m) (time : Std.U128) (limits : Overlay) :
+theorem survivors_fit_spec (h : Represents b m) (time : Std.U128) (limits : Overlay) :
     survivors_fit b time limits ⦃ r => r = true ↔ Survivors time.val (toOverlay limits) m.live ⦄ := by
   unfold survivors_fit survivors_fit_loop
   apply loop.spec_decr_nat (fun x => N.val - x.2.val)
@@ -480,13 +392,12 @@ private theorem point_later {f : Risk.Traj} {bandEnd last t u : Nat}
   exact ⟨Risk.Bound.under_mono (Int.ofNat_le.mpr (gross_decreases m.live htu)) hg,
     fun e he hd => hw e he (Nat.le_trans htu hd)⟩
 
-private theorem points_iff (h : Represents original b m) {start buf last : Nat}
-    (hd : Dated m start buf) (hl : Latest m start last) (f : Risk.Traj) (ahead : Nat) :
+private theorem points_iff (h : Represents b m) {start last : Nat}
+    (hd : Dated m start) (hl : Latest m start last) (f : Risk.Traj) (ahead : Nat) :
     (∀ τ, start ≤ τ → Point m f (start + ahead) last τ) ↔
-      Risk.Operations.Compatible f ahead buf start m.book := by
-  have hr := rebuffer h hd
+      Risk.Operations.Compatible f ahead b.windows.buf.val start m.book := by
   have hall := ((hl last).mp (Nat.le_refl _)).2
-  rw [hr.compatible_iff, h.ledger]
+  rw [h.compatible_iff, h.ledger]
   constructor
   · intro hp
     refine ⟨⟨?_, ?_⟩, fun τ ht hb => (hp τ ht).1 hb⟩
@@ -497,8 +408,7 @@ private theorem points_iff (h : Represents original b m) {start buf last : Nat}
           (Nat.lt_of_not_le hτ))]
         exact Risk.Bound.under_zero _
     · intro e he
-      have ha := hd e he
-      refine ⟨⟨ha.1, ha.2.1⟩, ?_⟩
+      refine ⟨hd e he, ?_⟩
       intro τ ht hu
       exact ((hp τ ht).2 (Nat.le_trans hu (hall e he))).2 e he hu
   · rintro ⟨⟨hg, hw⟩, hb⟩ τ ht
@@ -633,13 +543,13 @@ private theorem bandTest_spec (limits : Overlay) (hi lo : Std.I128) (t bandEnd :
   · have htv : ¬ t.val ≤ bandEnd.val := ht
     exact ⟨true, by simp only [bandTest, ite_eq_right ht], by simp [htv]⟩
 
-private def termsTest (b : Book N) (limits : Overlay) (t last : Std.U128) (pass : Bool) :
+private def termsTest (b : Book N 1#usize) (limits : Overlay) (t last : Std.U128) (pass : Bool) :
     Result Bool := do
   if pass then
     if t ≤ last then survivors_fit b t limits else ok pass
   else ok pass
 
-private theorem termsTest_spec (h : Represents original b m) (limits : Overlay)
+private theorem termsTest_spec (h : Represents b m) (limits : Overlay)
     (t last : Std.U128) (pass : Bool) :
     ∃ r, termsTest b limits t last pass = ok r ∧
       (r = true ↔ pass = true ∧ (t.val ≤ last.val → Survivors t.val (toOverlay limits) m.live)) := by
@@ -653,7 +563,7 @@ private theorem termsTest_spec (h : Represents original b m) (limits : Overlay)
     · have htv : ¬ t.val ≤ last.val := ht
       exact ⟨true, by simp [termsTest, ht], by simp [htv]⟩
 
-private theorem scan_body (h : Represents original b m) (loc : Overlay)
+private theorem scan_body (h : Represents b m) (loc : Overlay)
     (s : Source) (hv : ValidSegs s.trajectory.val) (now : Millis)
     (last bandEnd stop cut : Std.U128) (hi lo : Std.I128)
     (hhi : hi.val = m.book.state.hi) (hlo : lo.val = m.book.state.lo)
@@ -691,7 +601,7 @@ private theorem scan_body (h : Represents original b m) (loc : Overlay)
     change Aeneas.Std.bind (termsTest b limits t last first) _ = _
     rw [e2, bind_ok]
 
-private theorem scan_loop_spec (h : Represents original b m) (loc : Overlay)
+private theorem scan_loop_spec (h : Represents b m) (loc : Overlay)
     (s : Source) (hv : ValidSegs s.trajectory.val) (now : Millis)
     (last bandEnd stop cut : Std.U128) (hi lo : Std.I128) (i : Std.Usize) (start : Std.U128)
     (hstart : start.val = now.val) (hband : bandEnd.val < stop.val)
@@ -753,13 +663,13 @@ private theorem scan_loop_spec (h : Represents original b m) (loc : Overlay)
 
 /-! ## Initialization and result of the translated compatibility scan -/
 
-private theorem last_bound {now beta : Millis} {last : Std.U128}
-    (hd : Dated m now.val beta.val) (hl : Latest m now.val last.val) :
+private theorem last_bound (h : Represents b m) {now : Millis} {last : Std.U128}
+    (hl : Latest m now.val last.val) :
     last.val ≤ 3 * U64.max := by
   apply (hl _).mpr
   refine ⟨by scalar_tac, ?_⟩
   intro e he
-  have hdead := (hd e he).2.2
+  have hdead := (h.entry he).1.2
   unfold Deadline at hdead
   rw [hdead]
   cases hk : e.commitment.terms <;>
@@ -808,16 +718,16 @@ private theorem cut_value (s : Source) (now : Millis) (live : Bool)
 /-- The actual extracted scan is total. Bad dates suspend before risk checks.
 For sound dates, normal and restricted distinguish precisely the two sides
 of `Compatible`, evaluated at the current lease and local limits. -/
-theorem compatibility_spec (h : Represents original b m) (loc : Overlay)
-    (s : Source) (hv : ValidSegs s.trajectory.val) (now : Millis) (w : Windows) :
-    compatibility b loc s now w ⦃ mode => match mode with
-      | .Suspended => ¬ Dated m now.val w.buf.val
-      | .Normal => Dated m now.val w.buf.val ∧
-          Risk.Operations.Compatible (effective s loc now.val) w.ahead.val w.buf.val now.val m.book
-      | .Restricted => Dated m now.val w.buf.val ∧
-          ¬ Risk.Operations.Compatible (effective s loc now.val) w.ahead.val w.buf.val now.val m.book ⦄ := by
+theorem compatibility_spec (h : Represents b m) (loc : Overlay)
+    (s : Source) (hv : ValidSegs s.trajectory.val) (now : Millis) :
+    compatibility b loc s now ⦃ mode => match mode with
+      | .Suspended => ¬ Dated m now.val
+      | .Normal => Dated m now.val ∧ Risk.Operations.Compatible (effective s loc now.val)
+          b.windows.ahead.val b.windows.buf.val now.val m.book
+      | .Restricted => Dated m now.val ∧ ¬ Risk.Operations.Compatible (effective s loc now.val)
+          b.windows.ahead.val b.windows.buf.val now.val m.book ⦄ := by
   obtain ⟨r, er, hr⟩ := returns
-    (latest_deadline_spec h (core.convert.num.FromU128U64.from now) w.buf)
+    (latest_deadline_spec h (core.convert.num.FromU128U64.from now))
   rw [wide_val] at hr
   simp only [compatibility, lift, bind_ok, er]
   cases r with
@@ -825,11 +735,11 @@ theorem compatibility_spec (h : Represents original b m) (loc : Overlay)
   | some last =>
     obtain ⟨hd, hl⟩ := hr
     have hb : (core.convert.num.FromU128U64.from now +
-        core.convert.num.FromU128U64.from w.ahead : Result Std.U128)
-        ⦃ z => z.val = now.val + w.ahead.val ⦄ := by step*
+        core.convert.num.FromU128U64.from b.windows.ahead : Result Std.U128)
+        ⦃ z => z.val = now.val + b.windows.ahead.val ⦄ := by step*
     obtain ⟨bandEnd, eb, hb⟩ := returns hb
     obtain ⟨stop, es, hlast, hband⟩ := stop_value last bandEnd
-      (last_bound (now := now) (beta := w.buf) hd hl) (by scalar_tac)
+      (last_bound h hl) (by scalar_tac)
     obtain ⟨hi, ehi, hhi⟩ := returns (hi_spec b.ledger)
     obtain ⟨lo, elo, hlo⟩ := returns (lo_spec b.ledger)
     have hhi' : hi.val = m.book.state.hi := by
@@ -843,27 +753,28 @@ theorem compatibility_spec (h : Represents original b m) (loc : Overlay)
     obtain ⟨live, elive, hlive⟩ := returns (lease_live_spec s now)
     obtain ⟨cut, ec, hc⟩ := cut_value s now live hlive
     obtain ⟨i, ei, hi0⟩ := returns (predecessor_spec s.trajectory hv now)
-    simp only [eb, es, Book.impl.ledger, ehi, elo, elive, ec, schedule.Trajectory.segments, ei, bind_ok]
+    simp only [Book.impl.windows, eb, es, Book.impl.ledger, ehi, elo, elive, ec,
+      schedule.Trajectory.segments, ei, bind_ok]
     refine WP.spec_mono (scan_loop_spec h loc s hv now last bandEnd stop cut hi lo i
       (core.convert.num.FromU128U64.from now) (wide_val now) hband hlast hc hhi' hlo' hi0) ?_
     intro mode hm
     have he : (∀ τ, now.val ≤ τ → Point m (effective s loc now.val) bandEnd.val last.val τ) ↔
-        Risk.Operations.Compatible (effective s loc now.val) w.ahead.val w.buf.val now.val m.book := by
+        Risk.Operations.Compatible (effective s loc now.val) b.windows.ahead.val
+          b.windows.buf.val now.val m.book := by
       rw [hb]
       exact points_iff h hd hl _ _
     rcases hm with ⟨rfl, hp⟩ | ⟨rfl, hn⟩
     · exact ⟨hd, he.mp hp⟩
     · exact ⟨hd, mt he.mpr hn⟩
 
-/-- An overdue inherited reservation cannot be made compatible by changing
-the buffer, removing it from the gross sum, or relaxing the limits. -/
-theorem compatibility_overdue (h : Represents original b m) (loc : Overlay)
-    (s : Source) (hv : ValidSegs s.trajectory.val) (now : Millis) (w : Windows)
+/-- An overdue inherited reservation cannot be made compatible by removing it from
+the gross sum or relaxing the limits. -/
+theorem compatibility_overdue (h : Represents b m) (loc : Overlay)
+    (s : Source) (hv : ValidSegs s.trajectory.val) (now : Millis)
     {e : Entry} (he : e ∈ m.live) (late : e.deadline.val < now.val) :
-    compatibility b loc s now w = ok .Suspended := by
-  have hn : ¬ Dated m now.val w.buf.val := fun hd =>
-    Nat.not_le_of_gt late (hd e he).2.1
-  obtain ⟨mode, hm, hs⟩ := returns (compatibility_spec h loc s hv now w)
+    compatibility b loc s now = ok .Suspended := by
+  have hn : ¬ Dated m now.val := fun hd => Nat.not_le_of_gt late (hd e he).2
+  obtain ⟨mode, hm, hs⟩ := returns (compatibility_spec h loc s hv now)
   cases mode with
   | Suspended => exact hm
   | Normal | Restricted => exact (hn hs.1).elim

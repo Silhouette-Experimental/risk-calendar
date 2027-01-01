@@ -1,14 +1,14 @@
 mod common;
 
 use common::{close, drop_step, fill_step, maker, quote, report};
-use maker_risk::Bound::{Finite, Unbounded};
-use maker_risk::MakerSide::{Buy, Sell};
-use maker_risk::{
-    Action, AdmitError, Bound, CentiBp, Kind, Ledger, Lots, Millis, Mismatch, Overlay, Pending,
-    Refusal, Segment,
-};
 use risk_calendar::handoff::{Decision, Mode, Report};
 use risk_calendar::{self, AdjustmentStep, CatalystId, Cursor, KindId, Occurrence, OccurrenceId};
+use risk_kernel::Bound::{Finite, Unbounded};
+use risk_kernel::Side::{Buy, Sell};
+use risk_kernel::{
+    AdmitError, Bound, CentiBp, Kind, Ledger, Lots, Millis, Mismatch, Overlay, Pending, Refusal,
+    Segment,
+};
 
 fn worked(opec_clip: Bound<Lots>) -> [Segment; 6] {
     let event = |id, catalyst, step_count| Occurrence {
@@ -94,14 +94,14 @@ fn worked_calendar_through_handoff_settlement_and_revision_recovery() {
     assert_eq!(m.install(issue, first_report), Decision::Installed);
     assert_eq!(m.mode(), Mode::Normal);
     assert_eq!(
-        m.handoff(issue, bid(4, 1_700)),
-        Err(AdmitError::Refused(Refusal::Distance))
+        m.handoff(issue, bid(4, 1_700)).unwrap_err(),
+        AdmitError::Refused(Refusal::Distance)
     );
     assert_eq!(m.book().ledger(), &Ledger::default());
 
     let at_floor = bid(4, 2_000);
-    let first = m.handoff(issue, at_floor).unwrap().unwrap();
-    let second = m.handoff(issue, at_floor).unwrap().unwrap();
+    let (_, first) = m.handoff(issue, at_floor).unwrap();
+    let (_, second) = m.handoff(issue, at_floor).unwrap();
     assert_ne!(first, second);
     let untouched = m.book().get(second).unwrap();
     assert_eq!(untouched.remaining(), Lots(4));
@@ -117,10 +117,6 @@ fn worked_calendar_through_handoff_settlement_and_revision_recovery() {
     assert_eq!(m.book().ledger(), &ledger(2, 6, 0));
 
     let now = Millis(26_000);
-    assert_eq!(m.handoff(now, Action::CancelOrders), Ok(None));
-    assert_eq!(m.book().get(first), Some(partial));
-    assert_eq!(m.book().get(second), Some(untouched));
-    assert_eq!(m.book().ledger(), &ledger(2, 6, 0));
     assert_eq!(m.confirm(first, drop_bid(4)), Err(Mismatch));
     m.confirm(second, drop_bid(4)).unwrap();
     assert_eq!(m.book().get(second), None);
@@ -153,15 +149,15 @@ fn worked_calendar_through_handoff_settlement_and_revision_recovery() {
     }
     let small = bid(1, 2_000);
     assert_eq!(
-        m.handoff(now, small),
-        Err(AdmitError::Refused(Refusal::Band))
+        m.handoff(now, small).unwrap_err(),
+        AdmitError::Refused(Refusal::Band)
     );
     assert_eq!(m.book().ledger(), &ledger(2, 2, 0));
 
     let end = Millis(27_000);
     assert_eq!(m.recheck(end), Mode::Restricted);
     let reduce = close(Sell, 1);
-    let close_id = m.handoff(end, reduce).unwrap().unwrap();
+    let (_, close_id) = m.handoff(end, reduce).unwrap();
     let close_entry = m.book().get(close_id).unwrap();
     assert_eq!(close_entry.deadline(), 28_000);
     assert_eq!(m.book().ledger(), &ledger(2, 2, 1));
@@ -171,10 +167,10 @@ fn worked_calendar_through_handoff_settlement_and_revision_recovery() {
     assert_eq!(m.mode(), Mode::Restricted);
     assert_eq!(m.recheck(end), Mode::Normal);
     assert_eq!(
-        m.handoff(end, at_floor),
-        Err(AdmitError::Refused(Refusal::Clip))
+        m.handoff(end, at_floor).unwrap_err(),
+        AdmitError::Refused(Refusal::Clip)
     );
-    let reopened = m.handoff(end, small).unwrap().unwrap();
+    let (_, reopened) = m.handoff(end, small).unwrap();
     assert_ne!(reopened, first);
     assert_eq!(m.confirm(first, drop_bid(1)), Err(Mismatch));
     assert_eq!(m.book().get(reopened).unwrap().deadline(), 29_000);
@@ -183,8 +179,8 @@ fn worked_calendar_through_handoff_settlement_and_revision_recovery() {
     m.suspend();
     assert_eq!(m.mode(), Mode::Suspended);
     assert_eq!(
-        m.handoff(end, reduce),
-        Err(AdmitError::Refused(Refusal::Clip))
+        m.handoff(end, reduce).unwrap_err(),
+        AdmitError::Refused(Refusal::Clip)
     );
     assert_eq!(m.resume_after_reconciliation(Millis(28_000)), Mode::Normal);
     assert_eq!(m.recheck(Millis(28_001)), Mode::Suspended);

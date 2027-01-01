@@ -5,7 +5,7 @@ open Aeneas Aeneas.Std Result Support
 
 namespace CalendarHeap
 
-open maker_risk maker_risk.risk_calendar maker_risk.risk_calendar.heap
+open risk_kernel risk_kernel.risk_calendar risk_kernel.risk_calendar.heap
 
 /-- Heap comparisons use only the key; permutations preserve whole cursors. -/
 def KeyGE (a b : Cursor) : Prop := b.key.val ≤ a.key.val

@@ -1,9 +1,9 @@
 //! Algebraic laws for `add_excess` and two-catalyst `publish` on `D_U = {0..=u64::MAX} ∪ {∞}`.
 
-use maker_risk::{Bound, CentiBp, Millis, Overlay, Segment};
 use risk_calendar::{
     AdjustmentStep, CatalystId, Cursor, KindId, Occurrence, OccurrenceId, add_excess, publish,
 };
+use risk_kernel::{Bound, CentiBp, Millis, Overlay, Segment};
 
 const ZERO: Bound<CentiBp> = Bound::Finite(CentiBp(0));
 const VALUES: [Bound<CentiBp>; 7] = [

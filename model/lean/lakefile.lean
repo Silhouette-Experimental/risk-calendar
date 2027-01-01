@@ -1,7 +1,7 @@
 import Lake
 open Lake DSL
 
-require «risk-overlay» from git "https://github.com/Silhouette-Experimental/risk-kernel.git" @ "86c36ee39fa428a9c953f93ff6cfc0efa7b83480" / "model/lean"
+require «risk-overlay» from git "https://github.com/Silhouette-Experimental/risk-kernel.git" @ "d4a7f97b3a758f8fa4e83b8a004c40f9db6d0141" / "model/lean"
 
 package «risk-calendar»
 

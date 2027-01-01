@@ -1,9 +1,9 @@
 mod common;
 
 use common::{OPEN, drop_step, fill_step, maker, quote};
-use maker_risk::MakerSide::Buy;
-use maker_risk::{Action, Kind, Millis, Overlay};
 use risk_calendar::handoff::{Decision, Maker, Mode, Report};
+use risk_kernel::Side::Buy;
+use risk_kernel::{Action, Kind, Millis, Overlay};
 
 const HANDOFF: Millis = Millis(23_000);
 const VALIDITY: u64 = 999;
@@ -27,7 +27,8 @@ fn ready() -> Maker<'static, 2> {
 #[test]
 fn venue_delay_consumes_the_settlement_buffer() {
     let mut m = ready();
-    let id = m.handoff(HANDOFF, BID).unwrap().unwrap();
+    let (admitted, id) = m.handoff(HANDOFF, BID).unwrap();
+    assert_eq!(admitted.action(), &BID);
     let original = m.book().get(id).unwrap();
     assert_eq!(original.issued_at(), HANDOFF);
     assert_eq!(original.deadline(), 24_999);
@@ -48,7 +49,6 @@ fn venue_delay_consumes_the_settlement_buffer() {
     assert_eq!(m.install(accepted, newer), Decision::Installed);
     assert_eq!(m.mode(), Mode::Suspended);
     assert!(m.handoff(accepted, BID).is_err());
-    assert_eq!(m.handoff(accepted, Action::CancelQuote), Ok(None));
     assert_eq!(m.book().get(id), Some(original));
 
     assert_eq!(m.recheck(latest_settlement), Mode::Suspended);
@@ -60,15 +60,15 @@ fn venue_delay_consumes_the_settlement_buffer() {
         m.resume_after_reconciliation(latest_settlement),
         Mode::Normal
     );
-    assert!(m.handoff(latest_settlement, BID).unwrap().is_some());
+    assert!(m.handoff(latest_settlement, BID).is_ok());
 }
 
 #[test]
 fn confirmed_non_send_releases_only_its_own_reservation() {
     let mut m = ready();
-    let sent = m.handoff(HANDOFF, BID).unwrap().unwrap();
+    let (_, sent) = m.handoff(HANDOFF, BID).unwrap();
     let original = m.book().get(sent).unwrap();
-    let unsent = m.handoff(HANDOFF, BID).unwrap().unwrap();
+    let (_, unsent) = m.handoff(HANDOFF, BID).unwrap();
     assert_eq!(m.book().ledger().live(), 2);
 
     m.confirm(unsent, drop_step(Buy, Kind::Quote, 1)).unwrap();
