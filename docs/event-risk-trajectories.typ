@@ -84,9 +84,9 @@ Each FOMC meeting has its own cluster. Price moves from distinct clusters can st
 
 == Scope of verification
 
-The maker joins the published schedule with local limits (Definition 1 of _Risk Overlay Algebra_). In `RiskCalendar.Events` (`model/lean/RiskCalendar/EventAggregation.lean`), `validate` checks occurrence records and returns a normalized `Input`. The model groups occurrences by catalyst, constructs the common breakpoints and proves correctness of the compressed schedule (E1), insertion and individual dominance (E2), and timed admission under each event (E3). Upstream `Risk.Operations` models the pending book, installation and recovery. These model results are independent of Rust extraction.
+The maker joins the published schedule with local limits (Definition 1 of _Risk Overlay Algebra_). In `RiskCalendar.Events` (`model/lean/RiskCalendar/EventAggregation.lean`), `validate` checks occurrence records and returns a normalized `Input`. The model groups occurrences by catalyst, constructs the common breakpoints and proves correctness of the compressed schedule (E1), insertion and individual dominance (E2), and timed admission under each event (E3). `RiskCalendar.Handoff` models report installation and recovery over the pending book of the kernel's `Risk.Operations`. These model results are independent of Rust extraction.
 
-In the Aeneas bridge, `Calendar.publish_success` states that valid flat input with sufficient storage succeeds. `Calendar.publish_refines` recovers a validated revision from any success and identifies `output[..count]` with its compressed schedule. The `EndToEnd` theorems assume a represented book and a valid prior schedule if present. See `docs/verification-matrix.md` for individual assumptions. To rerun verification, follow the extraction and build steps under Local checks in `README.md`.
+In the Aeneas bridge, `Calendar.publish_success` states that valid flat input with sufficient storage succeeds. `Calendar.publish_refines` recovers a validated revision from any success and identifies `output[..count]`, the slice `publish_schedule` returns, with its compressed schedule. The `EndToEnd` theorems assume a represented book and a valid prior schedule if present. See `docs/verification-matrix.md` for individual assumptions. To rerun verification, follow the extraction and build steps under Local checks in `README.md`.
 
 #pagebreak()
 = Composition within and across clusters <composition>
@@ -239,9 +239,9 @@ If the service published 15 bp by mistake, it would still meet every individual 
 = Applying the schedule in the kernel
 #set par(spacing: 0.82em)
 
-The example (`cargo run --locked --features handoff --example event_risk`) calls `risk_calendar::publish` with one cursor per input record, four tree slots per distinct occurrence and space for the compressed schedule. Insufficient capacity returns an error without changing the output. The published distance is the finished calendar floor. The maker takes the maximum of that floor and its local floors, without adding the base or catalyst increases again. If the calendar and volatility guard both require 15 bp, `Overlay::join` gives 15 bp. This is idempotence (T1.3).
+The example (`cargo run --locked --features handoff --example event_risk`) calls `risk_calendar::publish_schedule` with one cursor per input record, four tree slots per distinct occurrence and space for the compressed schedule. Insufficient capacity returns an error without changing the output. The published distance is the finished calendar floor. The maker takes the maximum of that floor and its local floors, without adding the base or catalyst increases again. If the calendar and volatility guard both require 15 bp, `Overlay::join` gives 15 bp. This is idempotence (T1.3).
 
-In `maker-risk`, `Trajectory` holds the published segments. `Source` pairs them with the publication time, lease, forecast horizon and fallback. At issue time $t$, `Source::overlay_for` finds the tightest position band over $[t,t+Phi]$. For a quote valid for $v$ with settlement buffer $beta$, it checks the other limits over $[t,t+v+beta]$. With a constant volatility guard and base floor, the effective distance is
+In `risk-kernel`, `Trajectory` holds the published segments. `Source` pairs them with the publication time, lease, forecast horizon and fallback. At issue time $t$, `Source::overlay_for` finds the tightest position band over $[t,t+Phi]$. For a quote valid for $v$ with settlement buffer $beta$, it checks the other limits over $[t,t+v+beta]$. With a constant volatility guard and base floor, the effective distance is
 
 $ d_"eff" = max(d_0, d_"guard", max_(tau in [t,t+v+beta]) view(tau).d). $
 
@@ -285,7 +285,7 @@ Serialize `Maker::handoff` and the actual send with other issues, fills, drops a
 
 Issue, fill and drop sizes are positive. Zero caps are valid: $G = 0$ stops quotes and $M = 0$ also stops closes. Under a fresh ID per issue, keep the original risk terms, issue time, remaining size $r_c$ and absolute deadline $D_c = t_c + v_c + beta$, with $v_c = 0$ for a close. A2 includes transport and settlement from actual handoff. An entry may still be pending at $D_c$, never later. The caller must ensure this; the proofs do not cover network delivery.
 
-General ledger projection and handoff use `BookProof.Represents` with a common buffer for all live entries. The separate deadline mismatch results cover suspension, not general mixed-buffer recovery.
+A book fixes its windows $Phi$ and $beta$ when it is created, so all live entries share one buffer. `BookProof.Represents` relates the extracted book to the model under that buffer.
 
 #example("Transport delay")[
   A quote handed off at 10 s with 1 s validity and a 1 s buffer has deadline 12 s. If it arrives at 10.2 s and the venue starts validity on receipt, expiry is 11.2 s. Only 800 ms remain for settlement. Restarting the buffer at expiry would allow the quote to remain pending until 12.2 s, violating A2.
@@ -305,12 +305,12 @@ T4 part 5 starts with no pending quotes. At installation or recheck time $u$, ch
   Two live, unfilled quotes of 4 lots each meet $G(u) = 8$. Both deadlines reach the next millisecond, one exactly at $u+1$. Both quotes could still be pending then, so $4+4 = 8 > G(u+1) = 5$. The revision is incompatible even though each quote fits alone.
 ]
 
-Under A2 the first check alone extends T4 part 5 to this book. Old survivors' remainders can only decrease. Until the next check, the report and local limits stay fixed. The mode can only tighten, and so can the view of a given instant, because lease expiry only adds the fallback (upstream `Report.effective_mono`). New issues therefore check limits at least as restrictive as the trajectory viewed at $u$. The latest surviving new quote counted every other surviving quote at issue, as in T4 part 5(b).
+Under A2 the first check alone extends T4 part 5 to this book. Old survivors' remainders can only decrease. Until the next check, the report and local limits stay fixed. The mode can only tighten, and so can the view of a given instant, because lease expiry only adds the fallback (`RiskCalendar.Handoff.Report.effective_mono`). New issues therefore check limits at least as restrictive as the trajectory viewed at $u$. The latest surviving new quote counted every other surviving quote at issue, as in T4 part 5(b).
 
 `EndToEnd.normal_trace_bounds` starts when installation or recheck yields `Normal`, even with a nonempty book. Each `Lifecycle.Trace` fixes the report, local limits and windows, though expiry can restrict the maker. Bounds use the view at $u$; the band guarantee ends at $u + Phi$.
 
 == Restriction and recovery
 
-If either check fails with A2 to A4 intact, install the limits and enter `Mode::Restricted` atomically. Retain all reservations and continue booking fills and confirmed drops. Permit cancellation requests. Issue only reducing closes (sell $q <= lo$ or buy $q <= -hi$) that pass timed admission against the latest effective limits and live state at handoff. Resume normal operation only after both checks pass again. A revision cannot make earlier issues compliant retroactively.
+If either check fails with A2 to A4 intact, install the limits and enter `Mode::Restricted` atomically. Retain all reservations and continue booking fills and confirmed drops. Cancellation requests stay allowed and do not go through `Maker`. Issue only reducing closes (sell $q <= lo$ or buy $q <= -hi$) that pass timed admission against the latest effective limits and live state at handoff. Resume normal operation only after both checks pass again. A revision cannot make earlier issues compliant retroactively.
 
 Apply each confirmed fill or drop once to its own ID, within the remaining size. An uncertain send, cancellation request or local timeout does not establish a drop. Retain the reservation until fills are accounted for and the released remainder cannot fill. If the lifetime, state or clock guarantee fails (A2, A3 or A4), call `Maker::suspend`. `Mode::Suspended` blocks all issues, including reducing closes. Reconcile the book and restore the guarantees before calling `resume_after_reconciliation`, which rechecks compatibility.

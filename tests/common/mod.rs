@@ -1,10 +1,10 @@
 #![allow(dead_code)]
 
-use maker_risk::Bound::Finite;
-use maker_risk::{
-    Action, Book, CentiBp, Kind, Lots, MakerSide, Millis, Overlay, Segment, Step, Windows,
-};
 use risk_calendar::handoff::{Maker, Report};
+use risk_kernel::Bound::Finite;
+use risk_kernel::{
+    Action, Book, CentiBp, Kind, Lots, Millis, Overlay, Segment, Side, Step, Windows,
+};
 
 pub const OPEN: [Segment; 1] = [Segment {
     from: Millis(0),
@@ -51,17 +51,14 @@ pub const fn report(revision: u64, segments: &[Segment]) -> Report<'_> {
 }
 
 pub fn maker<'a, const N: usize>(position: i64, ahead: u64, buf: u64) -> Maker<'a, N> {
-    Maker::new(
-        Book::new(position),
-        Windows {
-            ahead: Millis(ahead),
-            buf: Millis(buf),
-        },
-        Overlay::FREE,
-    )
+    let windows = Windows {
+        ahead: Millis(ahead),
+        buf: Millis(buf),
+    };
+    Maker::new(Book::new(position, windows), Overlay::FREE)
 }
 
-pub const fn quote(side: MakerSide, size: u64, validity: u64, distance: u64) -> Action {
+pub const fn quote(side: Side, size: u64, validity: u64, distance: u64) -> Action {
     Action::Quote {
         side,
         size: Lots(size),
@@ -70,14 +67,14 @@ pub const fn quote(side: MakerSide, size: u64, validity: u64, distance: u64) -> 
     }
 }
 
-pub const fn close(side: MakerSide, size: u64) -> Action {
+pub const fn close(side: Side, size: u64) -> Action {
     Action::Close {
         side,
         size: Lots(size),
     }
 }
 
-pub const fn fill_step(side: MakerSide, kind: Kind, size: u64) -> Step {
+pub const fn fill_step(side: Side, kind: Kind, size: u64) -> Step {
     Step::Fill {
         side,
         kind,
@@ -85,7 +82,7 @@ pub const fn fill_step(side: MakerSide, kind: Kind, size: u64) -> Step {
     }
 }
 
-pub const fn drop_step(side: MakerSide, kind: Kind, size: u64) -> Step {
+pub const fn drop_step(side: Side, kind: Kind, size: u64) -> Step {
     Step::Drop {
         side,
         kind,

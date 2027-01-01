@@ -3,13 +3,13 @@
 version = 4
 
 [[package]]
-name = "maker-risk"
-version = "0.0.0"
-source = "git+https://github.com/Silhouette-Experimental/risk-kernel.git?rev=86c36ee39fa428a9c953f93ff6cfc0efa7b83480#86c36ee39fa428a9c953f93ff6cfc0efa7b83480"
-
-[[package]]
 name = "risk-calendar"
 version = "0.0.0"
 dependencies = [
- "maker-risk",
+ "risk-kernel",
 ]
+
+[[package]]
+name = "risk-kernel"
+version = "0.0.0"
+source = "git+https://github.com/Silhouette-Experimental/risk-kernel.git?rev=d4a7f97b3a758f8fa4e83b8a004c40f9db6d0141#d4a7f97b3a758f8fa4e83b8a004c40f9db6d0141"

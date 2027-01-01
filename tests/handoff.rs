@@ -1,83 +1,29 @@
 mod common;
 
 use common::{OPEN, at, clip, close, drop_step, fill_step, floor, gross, maker, quote, report};
-use maker_risk::Bound::Finite;
-use maker_risk::MakerSide::{Buy, Sell};
-use maker_risk::{
-    Action, AdmitError, Book, Kind, Lots, Millis, Mismatch, Overlay, Refusal, Stamp, Windows,
-};
 use risk_calendar::handoff::{Decision, Maker, Mode, Report};
+use risk_kernel::Bound::Finite;
+use risk_kernel::Side::{Buy, Sell};
+use risk_kernel::{AdmitError, Kind, Lots, Millis, Mismatch, Overlay, Refusal};
 
 #[test]
-fn inherited_entries_must_be_issued_and_match_the_makers_buffer() {
+fn inherited_entries_must_already_be_issued() {
     let issued_at = Millis(10);
-    let stamp = Stamp {
-        applied: 0,
-        dispatch_by: issued_at,
-    };
-    for (action, buf, check_at, expected) in [
-        (quote(Buy, 1, 2, 0), 1, 9, Mode::Suspended),
-        (quote(Buy, 1, 2, 0), 1, 10, Mode::Normal),
-        (quote(Buy, 1, 2, 0), 2, 10, Mode::Suspended),
-        (close(Buy, 1), 0, 10, Mode::Suspended),
-    ] {
+    for (check_at, expected) in [(9, Mode::Suspended), (10, Mode::Normal)] {
         let now = Millis(check_at);
-        let mut book = Book::<1>::new(0);
-        let (_, id) = book
-            .reserve(&Overlay::FREE, action, stamp, issued_at, Millis(1))
-            .unwrap();
-        let id = id.unwrap();
-        let original = book.get(id).unwrap();
-        let windows = Windows {
-            ahead: Millis(0),
-            buf: Millis(buf),
-        };
-        let mut m = Maker::new(book, windows, Overlay::FREE);
+        let mut old = maker::<1>(0, 0, 1);
+        assert_eq!(
+            old.install(issued_at, report(1, &OPEN)),
+            Decision::Installed
+        );
+        let (_, id) = old.handoff(issued_at, quote(Buy, 1, 2, 0)).unwrap();
+        let original = old.book().get(id).unwrap();
+        let mut m = Maker::new(old.into_book(), Overlay::FREE);
         assert_eq!(m.install(now, report(1, &OPEN)), Decision::Installed);
         assert_eq!(m.mode(), expected);
         assert_eq!(m.resume_after_reconciliation(now), expected);
         assert_eq!(m.book().get(id), Some(original));
     }
-}
-
-#[test]
-fn mixed_inherited_buffers_suspend_until_the_mismatched_entry_is_settled() {
-    let now = Millis(10);
-    let stamp = Stamp {
-        applied: 0,
-        dispatch_by: now,
-    };
-    let mut book = Book::<2>::new(0);
-    let mut reserve = |buf| {
-        let (_, id) = book
-            .reserve(&Overlay::FREE, quote(Buy, 1, 2, 0), stamp, now, Millis(buf))
-            .unwrap();
-        id.unwrap()
-    };
-    let keep = reserve(1);
-    let mismatch = reserve(2);
-    let first = book.get(keep).unwrap();
-    let second = book.get(mismatch).unwrap();
-    assert_eq!((first.deadline(), second.deadline()), (13, 14));
-
-    let windows = Windows {
-        ahead: Millis(0),
-        buf: Millis(1),
-    };
-    let mut m = Maker::new(book, windows, Overlay::FREE);
-    assert_eq!(m.install(now, report(1, &OPEN)), Decision::Installed);
-    assert_eq!(m.mode(), Mode::Suspended);
-    assert_eq!(m.resume_after_reconciliation(now), Mode::Suspended);
-    assert_eq!(m.book().get(keep), Some(first));
-    assert_eq!(m.book().get(mismatch), Some(second));
-    assert_eq!(m.book().ledger().live(), 2);
-
-    m.confirm(mismatch, drop_step(Buy, Kind::Quote, 1)).unwrap();
-    assert_eq!(m.recheck(now), Mode::Suspended);
-    assert_eq!(m.resume_after_reconciliation(now), Mode::Normal);
-    assert_eq!(m.book().get(keep), Some(first));
-    assert_eq!(m.book().get(mismatch), None);
-    assert_eq!(m.book().ledger().live(), 1);
 }
 
 #[test]
@@ -95,8 +41,8 @@ fn inclusive_survivors_restrict_and_recovery_requires_a_recheck() {
     ];
     let mut m = maker::<3>(10, 0, 1);
     assert_eq!(m.install(Millis(0), report(1, &OPEN)), Decision::Installed);
-    let buy = m.handoff(Millis(0), quote(Buy, 4, 4, 0)).unwrap().unwrap();
-    let sell = m.handoff(Millis(0), quote(Sell, 4, 2, 0)).unwrap().unwrap();
+    let (_, buy) = m.handoff(Millis(0), quote(Buy, 4, 4, 0)).unwrap();
+    let (_, sell) = m.handoff(Millis(0), quote(Sell, 4, 2, 0)).unwrap();
     assert_eq!(m.book().get(sell).unwrap().deadline(), 3);
     assert_eq!(m.book().ledger().live(), 8);
 
@@ -104,17 +50,16 @@ fn inclusive_survivors_restrict_and_recovery_requires_a_recheck() {
     let now = Millis(2);
     assert_eq!(m.install(now, report(2, &tighter)), Decision::Installed);
     assert_eq!(m.mode(), Mode::Restricted);
-    assert_eq!(m.handoff(now, Action::CancelQuote), Ok(None));
     assert_eq!(m.book().ledger().live(), 8);
     assert_eq!(
-        m.handoff(now, close(Sell, 7)),
-        Err(AdmitError::Refused(Refusal::Band))
+        m.handoff(now, close(Sell, 7)).unwrap_err(),
+        AdmitError::Refused(Refusal::Band)
     );
     assert_eq!(
-        m.handoff(now, close(Sell, 6)),
-        Err(AdmitError::Refused(Refusal::Clip))
+        m.handoff(now, close(Sell, 6)).unwrap_err(),
+        AdmitError::Refused(Refusal::Clip)
     );
-    let reducing = m.handoff(now, close(Sell, 5)).unwrap().unwrap();
+    let (_, reducing) = m.handoff(now, close(Sell, 5)).unwrap();
     assert_eq!(m.book().get(reducing).unwrap().deadline(), 3);
     m.confirm(sell, drop_step(Sell, Kind::Quote, 3)).unwrap();
     assert_eq!(m.mode(), Mode::Restricted);
@@ -143,18 +88,16 @@ fn lease_expiry_restricts_pending_quotes_and_closes_until_rechecked() {
     ] {
         let mut m = maker::<2>(2, 0, 1);
         assert_eq!(m.install(Millis(0), r), Decision::Installed);
-        let id = m.handoff(last, action).unwrap().unwrap();
+        let (_, id) = m.handoff(last, action).unwrap();
         let original = m.book().get(id).unwrap();
         let ledger = m.book().ledger().clone();
 
-        // Replaying the expired report cannot renew it. Cancellation bypasses
-        // the expiry check without releasing the outstanding two lots.
+        // Replaying the expired report cannot renew it.
         assert_eq!(m.install(now, r), Decision::Replay);
-        assert_eq!(m.handoff(now, Action::CancelQuote), Ok(None));
         assert_eq!(m.mode(), Mode::Normal);
         assert_eq!(
-            m.handoff(now, small),
-            Err(AdmitError::Refused(Refusal::Band))
+            m.handoff(now, small).unwrap_err(),
+            AdmitError::Refused(Refusal::Band)
         );
         assert_eq!(m.mode(), Mode::Restricted);
         assert_eq!(m.book().get(id), Some(original));
@@ -163,12 +106,12 @@ fn lease_expiry_restricts_pending_quotes_and_closes_until_rechecked() {
 
         // A reducing close fits the fallback. Clearing the incompatible entry
         // and replaying the report still do not replace a compatibility check.
-        assert!(m.handoff(now, close(Sell, 1)).unwrap().is_some());
+        assert!(m.handoff(now, close(Sell, 1)).is_ok());
         m.confirm(id, drop_step(Buy, kind, 2)).unwrap();
         assert_eq!(m.install(now, r), Decision::Replay);
         assert_eq!(m.mode(), Mode::Restricted);
         assert_eq!(m.recheck(now), Mode::Normal);
-        assert!(m.handoff(now, small).unwrap().is_some());
+        assert!(m.handoff(now, small).is_ok());
     }
 }
 
@@ -183,12 +126,12 @@ fn expiry_without_pending_entries_applies_the_fallback_directly() {
     assert_eq!(m.install(Millis(0), r), Decision::Installed);
     let now = Millis(1);
     assert_eq!(
-        m.handoff(now, quote(Buy, 1, 1, 9)),
-        Err(AdmitError::Refused(Refusal::Distance))
+        m.handoff(now, quote(Buy, 1, 1, 9)).unwrap_err(),
+        AdmitError::Refused(Refusal::Distance)
     );
     // Both reservations are checked under the fallback from the outset.
     for side in [Buy, Sell] {
-        assert!(m.handoff(now, quote(side, 1, 1, 10)).unwrap().is_some());
+        assert!(m.handoff(now, quote(side, 1, 1, 10)).is_ok());
     }
     assert_eq!(m.mode(), Mode::Normal);
     assert_eq!(m.book().ledger().live(), 2);
@@ -213,9 +156,8 @@ fn only_a_newer_valid_report_can_replace_or_renew_the_lease() {
     let mut m = maker::<2>(0, 0, 0);
     let action = quote(Buy, 1, 10, 0);
     assert!(m.handoff(Millis(9), action).is_err());
-    assert_eq!(m.handoff(Millis(9), Action::CancelOrders), Ok(None));
     assert_eq!(m.install(Millis(10), r), Decision::Installed);
-    let id = m.handoff(Millis(15), action).unwrap().unwrap();
+    let (_, id) = m.handoff(Millis(15), action).unwrap();
     let installed = m.installed();
     let renewal = Report {
         published_at: Millis(16),
@@ -289,7 +231,7 @@ fn only_a_newer_valid_report_can_replace_or_renew_the_lease() {
     };
     assert_eq!(m.install(Millis(16), renewed), Decision::Installed);
     assert_eq!(m.mode(), Mode::Normal);
-    assert!(m.handoff(Millis(16), action).unwrap().is_some());
+    assert!(m.handoff(Millis(16), action).is_ok());
 }
 
 #[test]
@@ -301,11 +243,11 @@ fn handoff_uses_the_actual_millisecond_and_current_local_limits() {
     assert_eq!(m.install(early, report(1, &schedule)), Decision::Installed);
     assert_eq!(m.set_local(early, floor(1700)), Mode::Normal);
     let proposal = quote(Buy, 1, 999, 1800);
-    let id = m.handoff(early, proposal).unwrap().unwrap();
+    let (_, id) = m.handoff(early, proposal).unwrap();
     assert_eq!(m.book().get(id).unwrap().deadline(), 24_999);
     assert_eq!(
-        m.handoff(late, proposal),
-        Err(AdmitError::Refused(Refusal::Distance))
+        m.handoff(late, proposal).unwrap_err(),
+        AdmitError::Refused(Refusal::Distance)
     );
     assert_eq!(m.book().ledger().live(), 1);
 
@@ -315,10 +257,10 @@ fn handoff_uses_the_actual_millisecond_and_current_local_limits() {
     m.confirm(id, drop_step(Buy, Kind::Quote, 1)).unwrap();
     assert_eq!(m.recheck(late), Mode::Normal);
     assert_eq!(
-        m.handoff(late, quote(Buy, 1, 0, 1800)),
-        Err(AdmitError::Refused(Refusal::Distance))
+        m.handoff(late, quote(Buy, 1, 0, 1800)).unwrap_err(),
+        AdmitError::Refused(Refusal::Distance)
     );
-    assert!(m.handoff(late, quote(Buy, 1, 0, 1900)).unwrap().is_some());
+    assert!(m.handoff(late, quote(Buy, 1, 0, 1900)).is_ok());
 }
 
 #[test]
@@ -347,8 +289,8 @@ fn original_terms_and_whole_book_band_have_different_windows() {
     ];
     let mut m = maker::<2>(0, 5, 2);
     assert_eq!(m.install(Millis(0), report(1, &OPEN)), Decision::Installed);
-    let q = m.handoff(Millis(0), quote(Buy, 4, 3, 10)).unwrap().unwrap();
-    let c = m.handoff(Millis(0), close(Buy, 6)).unwrap().unwrap();
+    let (_, q) = m.handoff(Millis(0), quote(Buy, 4, 3, 10)).unwrap();
+    let (_, c) = m.handoff(Millis(0), close(Buy, 6)).unwrap();
     m.confirm(q, drop_step(Buy, Kind::Quote, 2)).unwrap();
     m.confirm(c, drop_step(Buy, Kind::Close, 5)).unwrap();
     assert_eq!(m.book().ledger().hi(), 3);
@@ -379,10 +321,7 @@ fn horizon_cut_and_gross_remain_exact_beyond_signed_and_clock_ranges() {
         ..report(1, &OPEN)
     };
     assert_eq!(m.install(now, r), Decision::Installed);
-    let id = m
-        .handoff(now, quote(Buy, max, max - 1, 0))
-        .unwrap()
-        .unwrap();
+    let (_, id) = m.handoff(now, quote(Buy, max, max - 1, 0)).unwrap();
     assert_eq!(m.book().get(id).unwrap().deadline(), 2 * u128::from(max));
     assert_eq!(m.recheck(now), Mode::Normal);
     // The first uncovered instant is now the exact inclusive deadline.
@@ -401,11 +340,10 @@ fn horizon_cut_and_gross_remain_exact_beyond_signed_and_clock_ranges() {
 fn uncertain_delivery_and_timeout_never_release_a_reservation() {
     let mut m = maker::<2>(4, 0, 1);
     assert_eq!(m.install(Millis(10), report(1, &OPEN)), Decision::Installed);
-    let id = m.handoff(Millis(10), quote(Buy, 2, 1, 0)).unwrap().unwrap();
+    let (_, id) = m.handoff(Millis(10), quote(Buy, 2, 1, 0)).unwrap();
     let original = m.book().get(id).unwrap();
     assert_eq!(original.issued_at(), Millis(10));
     assert_eq!(original.deadline(), 12);
-    assert_eq!(m.handoff(Millis(11), Action::CancelOrders), Ok(None));
     assert_eq!(
         m.confirm(id, drop_step(Sell, Kind::Quote, 1)),
         Err(Mismatch)
@@ -416,7 +354,6 @@ fn uncertain_delivery_and_timeout_never_release_a_reservation() {
     assert_eq!(m.install(Millis(11), report(2, &OPEN)), Decision::Installed);
     assert_eq!(m.recheck(Millis(11)), Mode::Suspended);
     assert!(m.handoff(Millis(11), close(Sell, 1)).is_err());
-    assert_eq!(m.handoff(Millis(11), Action::CancelQuote), Ok(None));
     assert_eq!(m.resume_after_reconciliation(Millis(12)), Mode::Normal);
     assert_eq!(m.recheck(Millis(13)), Mode::Suspended);
     assert_eq!(m.resume_after_reconciliation(Millis(13)), Mode::Suspended);
@@ -434,7 +371,7 @@ fn uncertain_delivery_and_timeout_never_release_a_reservation() {
 
 #[test]
 fn an_inherited_position_restricts_either_side_and_only_closes_reduce_it() {
-    const TIGHT: [maker_risk::Segment; 1] = [at(
+    const TIGHT: [risk_kernel::Segment; 1] = [at(
         0,
         Overlay {
             band: Finite(Lots(4)),
@@ -446,35 +383,31 @@ fn an_inherited_position_restricts_either_side_and_only_closes_reduce_it() {
         let mut m = maker::<3>(position, 0, 1);
         assert_eq!(m.install(now, report(1, &OPEN)), Decision::Installed);
         let reducing = quote(side, 1, 1, 0);
-        assert!(m.handoff(now, reducing).unwrap().is_some());
+        assert!(m.handoff(now, reducing).is_ok());
         // The pending quote fits the new limits. The position alone breaks the band.
         assert_eq!(m.install(now, report(2, &TIGHT)), Decision::Installed);
         assert_eq!(m.mode(), Mode::Restricted);
         assert_eq!(
-            m.handoff(now, reducing),
-            Err(AdmitError::Refused(Refusal::Gross))
+            m.handoff(now, reducing).unwrap_err(),
+            AdmitError::Refused(Refusal::Gross)
         );
-        assert!(m.handoff(now, close(side, 1)).unwrap().is_some());
+        assert!(m.handoff(now, close(side, 1)).is_ok());
     }
 }
 
 #[test]
 fn rebuilding_from_the_live_book_frees_both_schedule_buffers() {
     let now = Millis(0);
-    let windows = Windows {
-        ahead: now,
-        buf: now,
-    };
     let mut m = maker::<1>(0, 0, 0);
     assert_eq!(m.install(now, report(1, &OPEN)), Decision::Installed);
-    let id = m.handoff(now, quote(Buy, 1, 0, 3)).unwrap().unwrap();
+    let (_, id) = m.handoff(now, quote(Buy, 1, 0, 3)).unwrap();
     let mut book = m.into_book();
 
     // A rejected report leaves the old one serving, so the spare buffer is
     // known only at run time.
     let (mut revision, mut serving, mut spare) = (1, OPEN, OPEN);
     for offered in [2, 1, 3, 1] {
-        let mut m = Maker::new(book, windows, Overlay::FREE);
+        let mut m = Maker::new(book, Overlay::FREE);
         let current = report(revision, &serving);
         assert_eq!(m.install(now, current), Decision::Installed);
         spare[0] = at(0, floor(offered));

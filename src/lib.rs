@@ -2,7 +2,7 @@
 //! The upstream calendar chooses all three IDs. Only catalyst equality determines
 //! which occurrences share an increase in minimum quote distance.
 
-use maker_risk::{Bound, CentiBp, Lots, Millis, Overlay, Segment};
+use risk_kernel::{Bound, CentiBp, Lots, Millis, Overlay, Segment};
 
 mod heap;
 
@@ -345,4 +345,18 @@ pub fn publish(
         publish_pass(base_floor, occurrences, steps, cursors, tree, output, false)?;
     }
     publish_pass(base_floor, occurrences, steps, cursors, tree, output, true)
+}
+
+/// [`publish`], borrowing exactly the segments it wrote. Installing the whole
+/// buffer instead would append whatever a longer earlier schedule left behind.
+pub fn publish_schedule<'o>(
+    base_floor: CentiBp,
+    occurrences: &[Occurrence],
+    steps: &[AdjustmentStep],
+    cursors: &mut [Cursor],
+    tree: &mut [Overlay],
+    output: &'o mut [Segment],
+) -> Result<&'o [Segment], PublishError> {
+    let count = publish(base_floor, occurrences, steps, cursors, tree, output)?;
+    Ok(&output[..count])
 }

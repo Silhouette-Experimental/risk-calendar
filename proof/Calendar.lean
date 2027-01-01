@@ -6,7 +6,7 @@ open Aeneas Aeneas.Std Result Support RiskCalendar.Events
 
 namespace Calendar
 
-open maker_risk maker_risk.schedule maker_risk.risk_calendar CalendarInput CalendarSweep
+open risk_kernel risk_kernel.schedule risk_kernel.risk_calendar CalendarInput CalendarSweep
 
 abbrev Points := RiskCalendar.Events.Schedule
 abbrev Status := core.result.Result Std.Usize PublishError
@@ -815,7 +815,7 @@ private theorem take_trajectory (out : Slice Segment) (k : Nat) :
 
 private theorem new_of_valid (t : Trajectory) (hv : Schedule.ValidSegs t.val) :
     Trajectory.new t = ok (some t) := by
-  obtain ⟨r, hr, hs⟩ := returns (Schedule.trajectory_new_spec t)
+  obtain ⟨r, hr, hs⟩ := Bridge.returns (Schedule.trajectory_new_spec t)
   cases r with
   | none => exact (hs hv).elim
   | some u =>
@@ -913,7 +913,7 @@ theorem publish_success (d : Data) (b : CentiBp) (heap : Slice Cursor)
       heap'.val.length = heap.val.length ∧ tree'.val.length = tree.val.length ∧
       Correct p out out' k := by
   obtain ⟨⟨status, h, a, dest⟩, hr, hh, ha, k, hk, correct⟩ :=
-    returns (publish_success_spec d b heap tree out hf hp hc ht ho)
+    Bridge.returns (publish_success_spec d b heap tree out hf hp hc ht ho)
   change status = .Ok k at hk
   subst status
   exact ⟨k, h, a, dest, hr, hh, ha, correct⟩
@@ -931,6 +931,36 @@ theorem publish_refines (d : Data) (b : CentiBp) (heap : Slice Cursor)
   obtain ⟨p, hp, buf⟩ := h.success k rfl
   obtain ⟨_, hf, hv, _⟩ := plan_ok_iff.mp hp
   exact ⟨hf, p, hv, correct_of_buffer buf⟩
+
+open core.result.Result.Insts in
+/-- `publish_schedule` is `publish` with the counted prefix in place of the count, so the
+theorems on `publish` apply to the slice it returns. -/
+theorem publish_schedule_spec (d : Data) (b : CentiBp) (heap : Slice Cursor)
+    (tree : Slice Overlay) (out : Slice Segment) :
+    ∃ (heap' : Slice Cursor) (tree' : Slice Overlay) (out' : Slice Segment),
+      (∃ (k : Std.Usize) (xs : Slice Segment),
+        risk_calendar.publish b d.occurrences d.steps heap tree out =
+          ok (.Ok k, heap', tree', out') ∧
+        risk_calendar.publish_schedule b d.occurrences d.steps heap tree out =
+          ok (.Ok xs, out', heap', tree') ∧ xs.val = out'.val.take k.val) ∨
+      ∃ e, risk_calendar.publish b d.occurrences d.steps heap tree out =
+          ok (.Err e, heap', tree', out') ∧
+        risk_calendar.publish_schedule b d.occurrences d.steps heap tree out =
+          ok (.Err e, out', heap', tree') := by
+  obtain ⟨⟨r, heap', tree', out'⟩, hr, h⟩ := Bridge.returns (publish_spec d b heap tree out)
+  refine ⟨heap', tree', out', ?_⟩
+  cases r with
+  | Ok k =>
+    obtain ⟨_, _, buf⟩ := h.success k rfl
+    have hb : k.val ≤ out'.val.length := by rw [buf.length_eq]; exact buf.bound
+    obtain ⟨xs, hx, hv, _⟩ := Bridge.returns
+      (core.slice.index.SliceIndexRangeToUsizeSlice.index.step_spec ⟨k⟩ out' hb)
+    exact .inl ⟨k, xs, hr, by
+      simp [risk_calendar.publish_schedule, hr, CoreOpsTry.branch, hx], by simpa using hv⟩
+  | Err e =>
+    exact .inr ⟨e, hr, by
+      simp [risk_calendar.publish_schedule, hr, CoreOpsTry.branch,
+        CoreOpsTry_traitFromResidualResult.from_residual, core.convert.FromSame.from]⟩
 
 /-- The empty revision needs no scratch and exactly one segment, at time zero. -/
 theorem publish_empty (d : Data) (b : CentiBp) (heap : Slice Cursor)

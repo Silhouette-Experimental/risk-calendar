@@ -24,7 +24,7 @@ EOF
 cp -R proof/.lake/packages/riskproof/src/. "$stage/src/"
 cat >> "$stage/src/lib.rs" <<'EOF'
 
-extern crate self as maker_risk;
+extern crate self as risk_kernel;
 pub mod risk_calendar;
 EOF
 
@@ -33,12 +33,12 @@ mv "$stage/src/risk_calendar/lib.rs" "$stage/src/risk_calendar/mod.rs"
 
 (
   cd "$stage"
-  "$AENEAS_DIR/charon" cargo --preset=aeneas --dest-file ../maker_risk.llbc
+  "$AENEAS_DIR/charon" cargo --preset=aeneas --dest-file ../risk_kernel.llbc
 )
 
-"$AENEAS_DIR/aeneas" -backend lean -split-files -abort-on-error -dest "$out" target/aeneas/maker_risk.llbc
+"$AENEAS_DIR/aeneas" -backend lean -split-files -abort-on-error -dest "$out" target/aeneas/risk_kernel.llbc
 
 grep -E -q "^def risk_calendar\.publish($| )" "$out/Funs.lean"
 grep -E -q "^def risk_calendar\.handoff\.Maker\.handoff($| )" "$out/Funs.lean"
 
-cp "$out/Types.lean" "$out/Funs.lean" proof/.lake/packages/riskproof/proof/MakerRisk/
+cp "$out/Types.lean" "$out/Funs.lean" proof/.lake/packages/riskproof/proof/RiskKernel/

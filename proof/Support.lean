@@ -1,14 +1,9 @@
 import Schedule
 
 open Aeneas Aeneas.Std Result
-open maker_risk maker_risk.schedule maker_risk.risk_calendar Bridge
+open risk_kernel risk_kernel.schedule risk_kernel.risk_calendar Bridge
 
 namespace Support
-
-theorem returns {α : Type} {r : Result α} {P : α → Prop}
-    (h : r ⦃ x => P x ⦄) : ∃ x, r = ok x ∧ P x := by
-  cases r <;> simp [WP.spec_ok, WP.spec_div, WP.spec_vis] at h
-  exact ⟨_, rfl, h⟩
 
 theorem get_set {α : Type} (xs : List α) (i : Nat) (v : α) (hi : i < xs.length)
     (j : Nat) : (xs.set i v)[j]? = if j = i then some v else xs[j]? := by

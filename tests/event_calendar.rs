@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 
-use maker_risk::Bound::{Finite, Unbounded};
-use maker_risk::{
-    Action, CentiBp, Ledger, Lots, MakerSide, Millis, Overlay, Refusal, Segment, Source,
-    Trajectory, Windows, commitment_of, fits,
-};
 use risk_calendar::{
     self, AdjustmentStep, CatalystId, Cursor, KindId, Occurrence, OccurrenceId, PublishError,
+};
+use risk_kernel::Bound::{Finite, Unbounded};
+use risk_kernel::{
+    Action, CentiBp, Ledger, Lots, Millis, Overlay, Refusal, Segment, Side, Source, Trajectory,
+    Windows, commitment_of, fits,
 };
 
 const BASE: CentiBp = CentiBp(500);
@@ -202,7 +202,7 @@ fn source(segments: &[Segment]) -> Source<'_> {
 
 fn quote(validity_ms: u64, centi_bp: u64) -> Action {
     Action::Quote {
-        side: MakerSide::Buy,
+        side: Side::Buy,
         size: Lots(1),
         validity: Millis(validity_ms),
         distance: CentiBp(centi_bp),
@@ -210,7 +210,7 @@ fn quote(validity_ms: u64, centi_bp: u64) -> Action {
 }
 
 fn check(limits: Overlay, action: &Action) -> Result<(), Refusal> {
-    fits(&limits, &Ledger::default(), &commitment_of(action).unwrap())
+    fits(&limits, &Ledger::default(), &commitment_of(action))
 }
 
 #[test]
@@ -477,4 +477,21 @@ fn capacity_errors_leave_output_unchanged_and_scratch_reusable() {
         risk_calendar::publish(BASE, &[], &[], &mut [], &mut [], &mut []),
         Err(OutputCapacity)
     );
+}
+
+#[test]
+fn a_reused_buffer_yields_only_the_new_schedule() {
+    let (records, steps) = inputs(&EVENTS);
+    // The leftover entry would extend the schedule without making it invalid.
+    let mut output = [SENTINEL; WORKED.len() + 1];
+    let segments = risk_calendar::publish_schedule(
+        BASE,
+        &records,
+        &steps,
+        &mut [Cursor::default(); EVENTS.len()],
+        &mut [Overlay::TOP; 4 * EVENTS.len()],
+        &mut output,
+    );
+    assert_eq!(segments, Ok(&WORKED[..]));
+    assert!(Trajectory::new(&output).is_some());
 }

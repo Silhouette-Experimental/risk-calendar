@@ -4,9 +4,9 @@
 //! with transport handoff. A2 includes transport and settlement. The caller must
 //! suspend issues if the lifetime, state or clock guarantees are lost.
 
-use maker_risk::{
-    Action, AdmitError, Book, Bound, Id, Lots, Millis, Mismatch, Overlay, Segment, Source, Stamp,
-    Step, Terms, Trajectory, Windows,
+use risk_kernel::{
+    Action, AdmitError, Admitted, Book, Bound, Id, Lots, Millis, Mismatch, Overlay, Refusal,
+    Segment, Source, Step, Terms, Trajectory,
 };
 
 /// One complete report. Installation validates the borrowed schedule once.
@@ -83,7 +83,7 @@ fn same_report(a: Source<'_>, b: Source<'_>) -> bool {
 
 // Between changes in limits the survivor set can only shrink. Gross uses
 // remainders, but partial fills do not change the original quote terms or clip.
-fn survivors_fit<const N: usize>(reservations: &Book<N>, at: u128, limits: Overlay) -> bool {
+fn survivors_fit<const N: usize>(reservations: &Book<N, 1>, at: u128, limits: Overlay) -> bool {
     let mut gross = 0_i128;
     let mut i = 0;
     while i < N {
@@ -109,24 +109,13 @@ fn survivors_fit<const N: usize>(reservations: &Book<N>, at: u128, limits: Overl
 
 // Keep this scan separate: Aeneas treats consecutive loops with early
 // returns in `compatibility` as nested loops.
-fn latest_deadline<const N: usize>(
-    reservations: &Book<N>,
-    start: u128,
-    buf: Millis,
-) -> Option<u128> {
+fn latest_deadline<const N: usize>(reservations: &Book<N, 1>, start: u128) -> Option<u128> {
     let mut last = start;
     let mut slot = 0;
     while slot < N {
         if let Some(entry) = reservations.entry_at(slot) {
-            let issued = u128::from(entry.issued_at().0);
             let deadline = entry.deadline();
-            let validity = match entry.commitment().terms {
-                Terms::Quote { validity, .. } => validity.0,
-                Terms::Close => 0,
-            };
-            // An inherited book may have used another buffer. Never retime an issue.
-            let expected = issued + u128::from(validity) + u128::from(buf.0);
-            if issued > start || deadline < start || deadline != expected {
+            if u128::from(entry.issued_at().0) > start || deadline < start {
                 return None;
             }
             if deadline > last {
@@ -143,17 +132,16 @@ fn lease_live(source: &Source<'_>, now: Millis) -> bool {
 }
 
 fn compatibility<const N: usize>(
-    reservations: &Book<N>,
+    reservations: &Book<N, 1>,
     local: Overlay,
     source: Source<'_>,
     now: Millis,
-    windows: Windows,
 ) -> Mode {
     let start = u128::from(now.0);
-    let Some(last) = latest_deadline(reservations, start, windows.buf) else {
+    let Some(last) = latest_deadline(reservations, start) else {
         return Mode::Suspended;
     };
-    let band_end = start + u128::from(windows.ahead.0);
+    let band_end = start + u128::from(reservations.windows().ahead.0);
     // One exclusive stop replaces the disjunctive loop guard for Aeneas.
     // Each inclusive endpoint is a sum of at most three u64 values.
     let stop = last.max(band_end) + 1;
@@ -207,10 +195,9 @@ fn compatibility<const N: usize>(
 }
 
 /// One asset's book and limits. `local` is the join of the current base,
-/// operator and guard overlays. Until the first report, only cancels pass.
+/// operator and guard overlays. Every handoff is refused until the first report.
 pub struct Maker<'a, const N: usize> {
-    book: Book<N>,
-    windows: Windows,
+    book: Book<N, 1>,
     local: Overlay,
     installed: Option<(u64, Source<'a>)>,
     mode: Mode,
@@ -219,13 +206,10 @@ pub struct Maker<'a, const N: usize> {
 }
 
 impl<'a, const N: usize> Maker<'a, N> {
-    /// The first installation suspends issues if any pending deadline is
-    /// inconsistent with its original terms and `windows.buf`.
     #[must_use]
-    pub fn new(reservations: Book<N>, windows: Windows, local: Overlay) -> Self {
+    pub fn new(reservations: Book<N, 1>, local: Overlay) -> Self {
         Self {
             book: reservations,
-            windows,
             local,
             installed: None,
             mode: Mode::Restricted,
@@ -234,7 +218,7 @@ impl<'a, const N: usize> Maker<'a, N> {
     }
 
     #[must_use]
-    pub fn book(&self) -> &Book<N> {
+    pub fn book(&self) -> &Book<N, 1> {
         &self.book
     }
 
@@ -252,7 +236,7 @@ impl<'a, const N: usize> Maker<'a, N> {
     /// a new maker. That maker starts without a report and is not suspended, so
     /// reinstall the current report and repeat any suspension.
     #[must_use]
-    pub fn into_book(self) -> Book<N> {
+    pub fn into_book(self) -> Book<N, 1> {
         self.book
     }
 
@@ -302,7 +286,7 @@ impl<'a, const N: usize> Maker<'a, N> {
         if self.mode != Mode::Suspended {
             self.mode = match self.installed {
                 Some((_, source)) => {
-                    let mode = compatibility(&self.book, self.local, source, now, self.windows);
+                    let mode = compatibility(&self.book, self.local, source, now);
                     self.watch_expiry = mode == Mode::Normal && lease_live(&source, now);
                     mode
                 }
@@ -325,49 +309,38 @@ impl<'a, const N: usize> Maker<'a, N> {
     }
 
     /// Check and reserve at the actual serialized handoff, not at proposal time.
-    /// The result identifies a reservation, not permission to send later.
+    /// Send the admitted action now: neither it nor the ID permits a later send.
     /// An uncertain send retains that reservation and its original deadline.
-    /// The first commitment attempt after a live lease lapses restricts the maker
-    /// if reservations are outstanding or the position is outside the fallback
+    /// The first attempt after a live lease lapses restricts the maker if
+    /// reservations are outstanding or the position is outside the fallback
     /// band. Normal issues then require a fresh compatibility check.
-    pub fn handoff(&mut self, now: Millis, action: Action) -> Result<Option<Id>, AdmitError> {
-        let (applied, limits) = match (action, self.installed) {
-            (Action::CancelQuote | Action::CancelOrders, _) => return Ok(None),
-            (_, Some((revision, source))) if self.mode != Mode::Suspended => {
-                let mut limits = self
-                    .local
-                    .join(source.overlay_for(now, self.windows, &action));
-                if self.watch_expiry && !lease_live(&source, now) {
-                    self.watch_expiry = false;
-                    let ledger = self.book.ledger();
-                    // hi - lo sums all positive remainders, including closes.
-                    // Scanning slots would exceed the two-visit handoff budget.
-                    let pending = ledger.hi() != ledger.lo();
-                    if pending || !ledger.within(&source.stale) {
-                        self.mode = Mode::Restricted;
-                    }
-                }
-                if self.mode == Mode::Restricted {
-                    // Proposition 2: zero band and gross allow only reducing
-                    // closes, still subject to the effective clip cap.
-                    limits = limits.join(Overlay {
-                        band: Bound::Finite(Lots(0)),
-                        gross: Bound::Finite(Lots(0)),
-                        ..Overlay::FREE
-                    });
-                }
-                (revision, limits)
+    pub fn handoff(&mut self, now: Millis, action: Action) -> Result<(Admitted, Id), AdmitError> {
+        let source = match self.installed {
+            Some((_, source)) if self.mode != Mode::Suspended => source,
+            // `Overlay::TOP` applies, and its zero clip refuses every size.
+            _ => return Err(AdmitError::Refused(Refusal::Clip)),
+        };
+        if self.watch_expiry && !lease_live(&source, now) {
+            self.watch_expiry = false;
+            let ledger = self.book.ledger();
+            // hi - lo sums all positive remainders, including closes.
+            // Scanning slots would exceed the two-visit handoff budget.
+            let pending = ledger.hi() != ledger.lo();
+            if pending || !ledger.within(&source.stale) {
+                self.mode = Mode::Restricted;
             }
-            _ => (0, Overlay::TOP),
-        };
-        let stamp = Stamp {
-            applied,
-            dispatch_by: now,
-        };
-        let (_, id) = self
-            .book
-            .reserve(&limits, action, stamp, now, self.windows.buf)?;
-        Ok(id)
+        }
+        let mut local = self.local;
+        if self.mode == Mode::Restricted {
+            // Proposition 2: zero band and gross allow only reducing
+            // closes, still subject to the effective clip cap.
+            local = local.join(Overlay {
+                band: Bound::Finite(Lots(0)),
+                gross: Bound::Finite(Lots(0)),
+                ..Overlay::FREE
+            });
+        }
+        self.book.reserve(&[source], &local, action, now)
     }
 
     /// Apply a confirmed fill or final drop once to its own ID. A cancel request,

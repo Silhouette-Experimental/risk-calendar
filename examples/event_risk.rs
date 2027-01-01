@@ -1,13 +1,13 @@
 //! Run `cargo run --features handoff --example event_risk` from the repository root.
 //! Times are milliseconds from the start of the example. `CentiBp(500)` is 5 bp.
 
-use maker_risk::Bound::{Finite, Unbounded};
-use maker_risk::MakerSide::{Buy, Sell};
-use maker_risk::{
-    Action, AdmitError, Book, CentiBp, Kind, Lots, Millis, Overlay, Refusal, Segment, Step, Windows,
-};
 use risk_calendar::handoff::{Decision, Maker, Report};
 use risk_calendar::{self, AdjustmentStep, CatalystId, Cursor, KindId, Occurrence, OccurrenceId};
+use risk_kernel::Bound::{Finite, Unbounded};
+use risk_kernel::Side::{Buy, Sell};
+use risk_kernel::{
+    Action, AdmitError, Book, CentiBp, Kind, Lots, Millis, Overlay, Refusal, Segment, Step, Windows,
+};
 
 const BASE: CentiBp = CentiBp(500);
 const EMPTY: Segment = Segment {
@@ -99,19 +99,19 @@ fn quote(distance: u64) -> Action {
 }
 
 fn main() {
-    let mut segments = [EMPTY; STEPS.len()];
-    let count = risk_calendar::publish(
+    let mut output = [EMPTY; STEPS.len()];
+    let segments = risk_calendar::publish_schedule(
         BASE,
         OCCURRENCES,
         STEPS,
         &mut [Cursor::default(); OCCURRENCES.len()],
         &mut [Overlay::FREE; 4 * OCCURRENCES.len()],
-        &mut segments,
+        &mut output,
     )
     .expect("valid calendar");
     let first = Report {
         revision: 1,
-        segments: &segments[..count],
+        segments,
         published_at: Millis(0),
         lease: Millis(30_000),
         horizon: Millis(300_000),
@@ -131,7 +131,7 @@ fn main() {
         ahead: Millis(4_000),
         buf: Millis(1_000),
     };
-    let mut maker = Maker::new(Book::<1>::new(10), windows, local);
+    let mut maker = Maker::new(Book::<1, 1>::new(10, windows), local);
     assert_eq!(maker.install(Millis(0), first), Decision::Installed);
 
     // At 5 s the FOMC floor is 5 + max(10, 5) = 15 bp. Handoff reserves
@@ -141,13 +141,13 @@ fn main() {
         kind: Kind::Quote,
         size: Lots(5),
     };
-    let id = maker.handoff(Millis(5_000), quote(1_500)).unwrap().unwrap();
+    let (_, id) = maker.handoff(Millis(5_000), quote(1_500)).unwrap();
     assert_eq!(maker.book().ledger().live(), 5);
     maker.confirm(id, drop_quote).unwrap();
 
     // NVIDIA release and call share catalyst 20, so at 8.7 s the calendar floor
     // is 5 + max(5, 5) = 10 bp and the 12 bp local guard governs.
-    let id = maker.handoff(Millis(8_700), quote(1_200)).unwrap().unwrap();
+    let (_, id) = maker.handoff(Millis(8_700), quote(1_200)).unwrap();
     maker.confirm(id, drop_quote).unwrap();
 
     // A newer revision of the same schedule renews the lease through 50 s.
@@ -162,11 +162,11 @@ fn main() {
     // guard but falls short of the calendar's 5 + 5 + 5 = 15 bp.
     let now = Millis(22_000);
     assert_eq!(
-        maker.handoff(now, quote(1_300)),
-        Err(AdmitError::Refused(Refusal::Distance))
+        maker.handoff(now, quote(1_300)).unwrap_err(),
+        AdmitError::Refused(Refusal::Distance)
     );
     assert_eq!(maker.book().ledger().live(), 0);
-    let id = maker.handoff(now, quote(1_500)).unwrap().unwrap();
+    let (_, id) = maker.handoff(now, quote(1_500)).unwrap();
     maker.confirm(id, drop_quote).unwrap();
 
     // Raising the local guard to 25 bp tightens distance; an operator 3-lot clip
@@ -179,10 +179,10 @@ fn main() {
         },
     );
     assert_eq!(
-        maker.handoff(now, quote(1_500)),
-        Err(AdmitError::Refused(Refusal::Distance))
+        maker.handoff(now, quote(1_500)).unwrap_err(),
+        AdmitError::Refused(Refusal::Distance)
     );
-    let id = maker.handoff(now, quote(2_500)).unwrap().unwrap();
+    let (_, id) = maker.handoff(now, quote(2_500)).unwrap();
     maker.confirm(id, drop_quote).unwrap();
     maker.set_local(
         now,
@@ -193,8 +193,8 @@ fn main() {
         },
     );
     assert_eq!(
-        maker.handoff(now, quote(2_500)),
-        Err(AdmitError::Refused(Refusal::Clip))
+        maker.handoff(now, quote(2_500)).unwrap_err(),
+        AdmitError::Refused(Refusal::Clip)
     );
     maker.set_local(now, local);
 
@@ -202,14 +202,14 @@ fn main() {
     // at 40 s. The zero band prevents a buy and permits selling down to flat.
     let now = Millis(37_000);
     assert_eq!(
-        maker.handoff(now, quote(1_500)),
-        Err(AdmitError::Refused(Refusal::Band))
+        maker.handoff(now, quote(1_500)).unwrap_err(),
+        AdmitError::Refused(Refusal::Band)
     );
     let close = Action::Close {
         side: Sell,
         size: Lots(10),
     };
-    let id = maker.handoff(now, close).unwrap().unwrap();
+    let (_, id) = maker.handoff(now, close).unwrap();
     maker
         .confirm(
             id,
@@ -223,14 +223,11 @@ fn main() {
     assert_eq!(maker.book().ledger().position(), 0);
 
     // The renewed lease includes 50 s. One millisecond later TOP applies.
-    let id = maker
-        .handoff(Millis(50_000), quote(1_500))
-        .unwrap()
-        .unwrap();
+    let (_, id) = maker.handoff(Millis(50_000), quote(1_500)).unwrap();
     maker.confirm(id, drop_quote).unwrap();
     assert_eq!(
-        maker.handoff(Millis(50_001), quote(1_500)),
-        Err(AdmitError::Refused(Refusal::Band))
+        maker.handoff(Millis(50_001), quote(1_500)).unwrap_err(),
+        AdmitError::Refused(Refusal::Band)
     );
 
     println!("Event risk checks passed");
